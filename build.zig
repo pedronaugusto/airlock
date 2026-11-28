@@ -87,7 +87,6 @@ pub fn dev(b: *std.Build, tools: type) void {
 
     tools.preflight.addCi(b, p, .{
         .tests = test_step,
-        .portable_tests = true,
         // The release tier runs the suite with safety on, fuzzes its
         // properties and runs it under ThreadSanitizer.
         .hardened = .{ .fuzz_step = "unit", .tsan_step = "unit" },
