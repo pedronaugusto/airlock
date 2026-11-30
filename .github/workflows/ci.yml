@@ -34,11 +34,11 @@ permissions:
   actions: read
 jobs:
   gate:
-    uses: pedronaugusto/preflight/.github/workflows/zig.yml@8a3c888cd048ecb522290aa32c96cd6528afd7ca
+    uses: pedronaugusto/preflight/.github/workflows/zig.yml@e4b79a85af82a245549b69ffd79d544af8debfd1
     with:
       tier: ${{ github.event_name == 'schedule' && 'nightly' || github.event_name == 'workflow_dispatch' && inputs.tier || 'ci' }}
       working-directory: "."
-      preflight-ref: 8a3c888cd048ecb522290aa32c96cd6528afd7ca
+      preflight-ref: e4b79a85af82a245549b69ffd79d544af8debfd1
       ci-matrix: >-
         {"include":[{"os":"ubuntu-latest","name":"source checks","step":"lint","args":"","shard":"","setup":false,"job_timeout":10,"cache_key":"e298c653c27ea8b7","operation":"execute","targets":"","directory":"","prepare":"","declared":false,"machine":"none","any_host":false,"toolchain":"linux"},{"os":"ubuntu-latest","name":"documented snippets","step":"snippets","args":"","shard":"","setup":false,"job_timeout":10,"cache_key":"9f94a74fdc6724c2","operation":"execute","targets":"","directory":"","prepare":"","declared":false,"machine":"none","any_host":false,"toolchain":"linux"},{"os":"ubuntu-latest","name":"test (ubuntu-latest, Debug)","step":"ci-test","args":"-Doptimize=debug -Dci-lint=false","shard":"","setup":true,"job_timeout":10,"cache_key":"2dfba16fe30bb775","operation":"execute","targets":"","directory":"","prepare":"","declared":false,"machine":"none","any_host":false,"toolchain":"linux"},{"os":"macos-latest","name":"test (macos-latest, Debug)","step":"ci-test","args":"-Doptimize=debug -Dci-lint=false","shard":"","setup":true,"job_timeout":10,"cache_key":"c504bc9bc89fbb38","operation":"execute","targets":"","directory":"","prepare":"","declared":false,"machine":"none","any_host":false,"toolchain":"macos"},{"os":"windows-latest","name":"test (windows-latest, Debug)","step":"ci-test","args":"-Doptimize=debug -Dci-lint=false","shard":"","setup":true,"job_timeout":10,"cache_key":"132503aa9aabc9cf","operation":"execute","targets":"","directory":"","prepare":"","declared":false,"machine":"none","any_host":false,"toolchain":"windows"},{"os":"ubuntu-latest","name":"Cross compile","step":"preflight-cross","args":"","shard":"","setup":false,"job_timeout":10,"cache_key":"dd5b62f6783eae27","operation":"objects","targets":"x86_64-linux-gnu aarch64-linux-gnu x86_64-linux-musl x86_64-windows-gnu aarch64-windows-gnu x86_64-macos aarch64-macos","directory":"","prepare":"","declared":false,"machine":"none","any_host":false,"toolchain":"linux"}]}
       ci-runners: '["linux","macos","windows"]'
