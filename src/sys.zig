@@ -677,6 +677,42 @@ fn linkRouted(route: *const Route, old_dir: Handle, old: []const u8, new_dir: Ha
 
 pub const UnlinkError = Io.Dir.DeleteFileError || error{NoSpaceLeft};
 
+/// What a cleanup removal can fail with: `UnlinkError` but a cancel, which
+/// it holds off (`unlinkLeftover`, `leftover`).
+pub const LeftoverError = error{
+    FileNotFound,
+    AccessDenied,
+    PermissionDenied,
+    FileBusy,
+    FileSystem,
+    IsDir,
+    SymLinkLoop,
+    NotDir,
+    SystemResources,
+    ReadOnlyFileSystem,
+    NetworkNotFound,
+    NoSpaceLeft,
+} || Io.Dir.PathNameError || Io.UnexpectedError;
+
+/// Removes a name airlock made, as cleanup: the name goes whatever the task
+/// is told, since a cancel that landed in the removal would be lost to the
+/// task and leave the name behind. A cancel waits for the task's next
+/// cancelation point; what this fails with is only told to the caller.
+pub fn unlinkLeftover(io: Io, dir: Handle, name: []const u8) LeftoverError!void {
+    const protection = io.swapCancelProtection(.blocked);
+    defer _ = io.swapCancelProtection(protection);
+    return unlink(io, dir, name) catch |err| leftover(err);
+}
+
+/// `err` of a removal made with cancel protection blocked, which no
+/// cancelation point can end with a cancel.
+pub fn leftover(err: UnlinkError) LeftoverError {
+    return switch (err) {
+        error.Canceled => unreachable, // safe: cancel protection is blocked, so no cancelation point delivers one
+        else => |e| e,
+    };
+}
+
 fn unlinkatRaw(dir: posix.fd_t, path: [*:0]const u8) if (is_linux) usize else c_int {
     if (is_linux) return linux.unlinkat(dir, path, 0);
     return std.c.unlinkat(dir, path, 0);

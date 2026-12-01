@@ -11,12 +11,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Breaking
 
 - A lock's holder file is advisory, as git's: `Lock.take` (`lock`) no longer gives the lock up when `<path>~pid.lock` cannot be written, or when one a crash left cannot be removed. git takes the lock all the same (`update-ref` with `core.lockfilePid` and the holder file's name blocked writes the ref), where `take` failed with the holder file's error. The lock says it in `Lock.holder`, a `Lock.Marked`: `none`, `recorded`, or `not_recorded` with the `Lock.HolderError` that stopped it, for the caller to report as git warns; a library prints nothing. `Lock.Error` (`LockError`) loses `Lock.HolderError` and `error.NameTooLong` for the holder file's name, which is `not_recorded` too; a cancel while the holder file is written still gives the lock up. A `Lock` written out field by field, `Lock.pending`, also names `Lock.holder`. Migration: a `switch` on `LockError` drops those arms; a caller that reported a holder file's failure reads `lock.holder`.
+- `LeftError` (`Diagnostics.left`) is never `error.Canceled`: it is `sys.UnlinkError` without the cancel. A removal that only tells a name left behind (a lock's holder file, a temp after its rename or a failed link, a clone's spare name) runs with the task's cancels blocked, so the name goes whatever the task is told and the cancel waits for its next cancelation point (see Fixed). No package reads `LeftError` or `Diagnostics.left` but airlock's own tests. Migration: a `switch` on a `LeftError` drops its `error.Canceled` arm.
 
 ### Changed
 
 - Development on preflight ee424dd: its watchdog reads the tests' process tree from the runner's supervisor, outside the tests' process, so the leak tests' count of the process's descriptors holds on Linux, where a reading in flight moved it (release run 46459979916, "expected 15, found 13").
 - Pins aegis 0.5.0. Development on shakedown 73426f3: the crash test's `recover` and `check` take the recovery's allocator, as `everyCrash` hands it, and its seam in `setUp` takes the simulation's.
 - A handle closed through a `testing.Seam`'s `Io`, by std's `close` or by its aegis owner, is the seam's `close` call, made once through the route or the seam's base, where only the closes airlock made raw were. The files and directories airlock holds are aegis's `own.File` and `own.Dir`, released through the caller's `Io`, where they were owners of airlock's own that released through its raw seam.
+
+### Fixed
+
+- A cancel that landed on a lock's holder-file removal is the task's again: `Lock.commit` and `Lock.release` removed `<path>~pid.lock` at a cancelation point and wrote a cancel delivered there into `Diagnostics.left` as a name left behind, so the commit or release went on as if no cancel came and the task's later waits could no longer be canceled (relic's tests on airlock 0.7.0 b789b8b: tasks told to stop that went on over their locks). The removal now runs with the task's cancels blocked, as a pending's temp removal already did; so do the temp removals after a publish's rename and on a link's error paths, and a clone's spare name. Tests: a cancel pending as a lock commits, and as one is released, reaches the task.
 
 ## [0.7.0] - 2026-11-21
 

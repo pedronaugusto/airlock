@@ -245,8 +245,13 @@ fn unmark(l: *Lock, io: Io) void {
     const holder_name = holderName(staged.baseName()) orelse return;
     const name = holder_name.constItems();
     // One left behind is read only beside a held lock, and the next lock
-    // writes or removes it: told to the caller all the same.
-    parent.deleteFile(io, name) catch |err| staged.leave(err);
+    // writes or removes it: told to the caller all the same. It goes
+    // whatever the task is told: a cancel that landed here would be lost to
+    // the commit or release after it, so it waits for their next
+    // cancelation point.
+    const protection = io.swapCancelProtection(.blocked);
+    defer _ = io.swapCancelProtection(protection);
+    parent.deleteFile(io, name) catch |err| staged.leave(sys.leftover(err));
 }
 
 /// What a held lock says of its holder.

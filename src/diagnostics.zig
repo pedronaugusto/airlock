@@ -24,8 +24,10 @@ pub const Diagnostics = struct {
     left: ?LeftError = null,
 };
 
-/// What a removal of a name airlock made can fail with.
-pub const LeftError = sys.UnlinkError;
+/// What a removal of a name airlock made can fail with. Never a cancel: a
+/// removal that only tells a name left behind runs whatever the task is
+/// told, and the cancel waits for the task's next cancelation point.
+pub const LeftError = sys.LeftoverError;
 
 /// Records in `diagnostics`, where the caller gave one, that a name airlock
 /// made is still there and why: the first such failure is kept.

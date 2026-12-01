@@ -459,12 +459,12 @@ fn linkAs(comptime fallback: Fallback, io: Io, dir: Io.Dir, target: []const u8, 
         // refuses the sync leaves no such order, so it is refused, or
         // reported, before the rename.
         reached = linkSync(fallback, io, options.sync.blocking, parent.dir()) catch |err| {
-            sys.unlink(io, parent.dir().handle, temp) catch |left| noteLeft(options.diagnostics, left);
+            sys.unlinkLeftover(io, parent.dir().handle, temp) catch |left| noteLeft(options.diagnostics, left);
             return err;
         };
     }
     renameUnsynced(io, parent.dir(), temp, parent.dir(), base, platform.default_busy_deadline) catch |err| {
-        sys.unlink(io, parent.dir().handle, temp) catch |left| noteLeft(options.diagnostics, left);
+        sys.unlinkLeftover(io, parent.dir().handle, temp) catch |left| noteLeft(options.diagnostics, left);
         return err;
     };
     if (@backingInt(level) < @backingInt(Level.data)) return reached;

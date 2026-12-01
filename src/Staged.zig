@@ -591,7 +591,7 @@ fn removeTemp(p: *Staged, io: Io) void {
     const name: ?[]const u8 = if (held_parent != null or parent.len == 0) p.tempName() else std.mem.print(&buffer, "{s}/{s}", .{ parent, p.tempName() }) catch null;
     if (is_windows and p.file != null) {
         // By handle: the name is what a hook sees, and a route deletes by.
-        sys.dispose(io, p.tempFile().handle, dir, name orelse p.tempName()) catch |err| p.leave(err);
+        sys.dispose(io, p.tempFile().handle, dir, name orelse p.tempName()) catch |err| p.leave(sys.leftover(err));
         p.closeFile(io);
         return;
     }
@@ -599,7 +599,7 @@ fn removeTemp(p: *Staged, io: Io) void {
     // A parent path and temp name together longer than a path may be: the
     // temp cannot be named from the caller's directory.
     const path = name orelse return p.leave(error.NameTooLong);
-    sys.unlink(io, dir, path) catch |err| p.leave(err);
+    sys.unlink(io, dir, path) catch |err| p.leave(sys.leftover(err));
 }
 
 /// Tells the caller's diagnostics, where it gave them, that a name the
@@ -645,7 +645,7 @@ pub fn cloneFrom(p: *Staged, io: Io, src: sys.Handle) (sys.CloneError || sys.Ren
     };
     const name = drawn.constItems();
     sys.rename(io, p.parent.dir().handle, name, p.parent.dir().handle, p.tempName()) catch |err| {
-        sys.unlink(io, p.parent.dir().handle, name) catch |left| p.leave(left);
+        sys.unlinkLeftover(io, p.parent.dir().handle, name) catch |left| p.leave(left);
         return err;
     };
     // The temp's name is the clone's from here; its old handle, the empty
@@ -764,7 +764,7 @@ fn linkFallback(p: *Staged, io: Io, publish: Publish) CommitError!Renamed {
     // The new name holds the file, published: a temp name this cannot
     // remove is a second name for it, told to the caller and, when random,
     // `pruneTemps`'s to remove.
-    sys.unlink(io, parent, p.tempName()) catch |err| p.leave(err);
+    sys.unlinkLeftover(io, parent, p.tempName()) catch |err| p.leave(err);
     return .renamed;
 }
 

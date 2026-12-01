@@ -166,3 +166,69 @@ test "a suffixed temp is refused a separator, and a name past the longest" {
     const long: [std.fs.max_name_bytes]u8 = @splat('n');
     try testing.expectError(error.NameTooLong, airlock.create(io, tmp.dir, &long, .{ .temp = .{ .suffix = ".lock" } }));
 }
+
+/// How a task told to stop ends its lock in the cancel tests below.
+const Ending = enum { commit, release };
+
+/// Takes a lock, says `ready`, then waits with its cancels blocked until
+/// `go`, so the test's cancel is pending when the lock ends: the lock's
+/// first cancelation point is the holder file's removal. Ends the lock as
+/// `ending` says, then waits up to the test's bound for the cancel.
+fn endLockCanceled(io: Io, dir: Io.Dir, ready: *Io.Event, go: *Io.Event, ending: Ending) Io.Cancelable!void {
+    var lock = airlock.lock(io, dir, "HEAD", .{ .holder = .pid_file }) catch |err| switch (err) {
+        error.Canceled => return error.Canceled,
+        else => @panic("the lock is taken"),
+    };
+    defer lock.release(io);
+    {
+        const protection = io.swapCancelProtection(.blocked);
+        defer _ = io.swapCancelProtection(protection);
+        ready.set(io);
+        go.waitUncancelable(io);
+    }
+    switch (ending) {
+        .commit => _ = lock.commit(io, .{}) catch |err| switch (err) {
+            error.Canceled => return error.Canceled,
+            else => @panic("the lock commits"),
+        },
+        .release => lock.release(io),
+    }
+    // A cancel lost in the lock's end is not met here: the wait runs out.
+    try io.sleep(.fromSeconds(5), .awake);
+}
+
+fn cancelEndingLock(ending: Ending) !void {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var ready: Io.Event = .unset;
+    var go: Io.Event = .unset;
+    var task = io.concurrent(endLockCanceled, .{ io, tmp.dir, &ready, &go, ending }) catch return error.SkipZigTest;
+    // The lock is held and the task's cancels blocked before the cancel is
+    // asked for: one asked sooner lands in the lock's taking.
+    ready.waitUncancelable(io);
+    // `go` once the cancel below is asked for: the task waits for it with
+    // its cancels blocked, so the cancel is pending when the lock ends.
+    const opener = try std.Thread.spawn(.{}, struct {
+        fn run(event: *Io.Event, i: Io) void {
+            i.sleep(.fromMilliseconds(100), .awake) catch |err| switch (err) {
+                // This thread is no task of the test's: nothing cancels it.
+                error.Canceled => unreachable, // safe: a plain thread is never canceled
+            };
+            event.set(i);
+        }
+    }.run, .{ &go, io });
+    defer opener.join();
+    try testing.expectError(error.Canceled, task.cancel(io));
+    // The lock ended either way: neither it nor its holder file is left.
+    try testing.expectEqual(null, try airlock.lockHolder(io, tmp.dir, "HEAD"));
+    try testing.expectError(error.FileNotFound, tmp.dir.access(io, "HEAD~pid.lock", .{}));
+}
+
+test "a cancel pending as a lock commits reaches the task: the holder file's removal does not take it" {
+    try cancelEndingLock(.commit);
+}
+
+test "a cancel pending as a lock is released reaches the task: the holder file's removal does not take it" {
+    try cancelEndingLock(.release);
+}
