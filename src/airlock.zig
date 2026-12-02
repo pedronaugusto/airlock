@@ -185,3 +185,27 @@ test {
     _ = Volume;
     _ = Scan;
 }
+
+const std = @import("std");
+
+/// What glint replaces in a program that imports airlock: std's file syncs and atomic files,
+/// which say nothing of what reached the disk, by airlock's levels and commits.
+pub const lint_rules = .{
+    .version = 2,
+    .rules = .{
+        .{ .id = .AR001, .name = "durability", .kind = .ban, .reads = .replaces, .default = true, .purpose = "std's sync and atomic file report nothing of what reached the disk, never sync the directory a name went into, and treat a filesystem's refusal as a bug: airlock syncs at a level, says what was reached and publishes in one rename" },
+    },
+    .replaces = .{
+        .{ .rule = .AR001, .decl = std.Io.File.sync, .with = .{ syncFile, syncDir }, .why = "std's sync turns a filesystem's refusal into a panic or Unexpected and says nothing of what it reached; syncFile syncs at a level and returns what was reached" },
+        .{ .rule = .AR001, .decl = std.Io.Dir.createFileAtomic, .with = .{ create, writeFile }, .why = "std's atomic file is renamed into place with nothing synced, the file or its directory; airlock's commit syncs the temp through the handle that wrote it, renames, and syncs the directory" },
+        .{ .rule = .AR001, .decl = std.Io.File.Atomic, .with = .{ create, writeFile, Pending }, .why = "std's atomic file is linked or renamed into place with nothing synced; airlock's commit syncs the temp, renames, and syncs the directory" },
+        .{ .rule = .AR001, .decl = std.Io.Dir.symLinkAtomic, .with = symLink, .why = "airlock's symLink makes the temp link durable before it replaces the name, and syncs the directory" },
+        .{ .rule = .AR001, .decl = std.posix.fdatasync, .with = syncFile, .why = "a raw data sync panics on a refusal and reaches no directory; syncFile syncs at a level and returns what was reached" },
+        .{ .rule = .AR001, .decl = std.posix.syncfs, .with = .{ syncFile, Batch }, .why = "syncfs flushes every process's writes on the volume and reports errors only on newer kernels; syncFile and a Batch sync exactly what was written" },
+        .{ .rule = .AR001, .symbol = "fsync", .with = syncFile, .why = "a raw sync reaches no directory and says nothing of what it reached; syncFile does both" },
+        .{ .rule = .AR001, .symbol = "fdatasync", .with = syncFile, .why = "a raw sync reaches no directory and says nothing of what it reached; syncFile does both" },
+        .{ .rule = .AR001, .symbol = "syncfs", .with = .{ syncFile, Batch }, .why = "syncfs flushes every process's writes on the volume; syncFile and a Batch sync exactly what was written" },
+        .{ .rule = .AR001, .symbol = "NtFlushBuffersFile", .with = syncFile, .why = "a raw flush turns a filesystem's refusal into Unexpected; syncFile falls back and says what it reached" },
+        .{ .rule = .AR001, .symbol = "NtFlushBuffersFileEx", .with = syncFile, .why = "a raw flush turns a filesystem's refusal into Unexpected; syncFile falls back and says what it reached" },
+    },
+};
