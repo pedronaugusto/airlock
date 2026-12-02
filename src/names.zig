@@ -520,14 +520,20 @@ pub const PruneError = Io.Dir.Iterator.Error || sys.StatPathError || sys.UnlinkE
 /// Removes the random temps a crash or a kill left in `dir`: the names
 /// `prefix` and 26 base32 characters, as `Temp.random` draws them, and
 /// nothing else, last modified at least `older_than` ago. Returns how many
-/// went. `dir` must be open for iteration. The removals are not synced: a
-/// temp that comes back after a crash goes on the next prune.
+/// went. `dir` may be opened any way: the listing is read through a handle
+/// of its own on the same directory. The removals are not synced: a temp
+/// that comes back after a crash goes on the next prune.
 pub fn pruneTemps(io: Io, dir: Io.Dir, prefix: []const u8, options: PruneOptions) PruneError!u32 {
     if (prefix.len > Staged.max_prefix or paths.baseStart(prefix) != 0) return error.BadPathName;
     const now = Real.fromTimestamp(Io.Timestamp.now(io, .real), .exact);
     const older_than = Span.fromIoDuration(options.older_than, .exact);
     var removed: u32 = 0;
-    var it = dir.iterate();
+    // A directory opened without iteration cannot be listed through its own handle on Linux
+    // (`O_PATH`: the read fails EBADF) or Windows (no list right: access denied), while macOS
+    // lists it: a caller would meet that only on the systems it did not develop on.
+    const listing: Io.Dir = .{ .handle = try sys.openDir(io, dir.handle, ".") };
+    defer sys.release(io, listing.handle);
+    var it = listing.iterate();
     while (try it.next(io)) |entry| {
         if (entry.kind != .file and entry.kind != .sym_link) continue;
         if (!Staged.isRandomName(entry.name, prefix)) continue;

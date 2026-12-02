@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `pruneTemps` lists the directory through a handle of its own, so a directory its caller opened without iteration works on every system. Linux refused the listing of such a handle (EBADF, a panic in a Debug build) and Windows denied it, where macOS listed it. A directory airlock opens through a `testing.Seam`'s route is opened for iteration, as the system call's handle is.
+
 ## [0.8.0] - 2026-11-30
 
 ### Breaking

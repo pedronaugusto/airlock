@@ -360,6 +360,20 @@ test "pruneTemps removes old random temps and nothing else" {
     try testing.expectError(error.BadPathName, airlock.pruneTemps(h.io(), s.dir(), "a/", .{}));
 }
 
+test "pruneTemps lists a directory its caller opened without iteration" {
+    if (!is_tested_os) return error.SkipZigTest;
+    // Opened as `std.testing.tmpDir(.{})` opens it: on Linux an `O_PATH` handle, whose own
+    // listing fails, and on Windows one with no right to list.
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = testing.io;
+    try tmp.dir.writeFile(io, .{ .sub_path = ".aaaaaaaaaaaaaaaaaaaaaaaaaa", .data = "x" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "keep", .data = "x" });
+    try testing.expectEqual(@as(u32, 1), try airlock.pruneTemps(io, tmp.dir, ".", .{ .older_than = .fromNanoseconds(0) }));
+    try testing.expectError(error.FileNotFound, tmp.dir.statFile(io, ".aaaaaaaaaaaaaaaaaaaaaaaaaa", .{}));
+    _ = try tmp.dir.statFile(io, "keep", .{});
+}
+
 test "a hard link is a second name for the file, across directories, and never replaces one" {
     if (!is_tested_os) return error.SkipZigTest;
     var s: harness.Scratch = .init();

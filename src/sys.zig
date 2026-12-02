@@ -401,8 +401,9 @@ fn openatRaw(dir: posix.fd_t, path: [*:0]const u8, flags: posix.O, mode: posix.m
 
 pub const OpenDirError = Io.Dir.OpenError || error{ InputOutput, NoSpaceLeft };
 
-/// A directory opened read-only so it can be synced and named relative to:
-/// `openat(O_RDONLY | O_DIRECTORY | O_CLOEXEC)`, never `O_PATH`.
+/// A directory opened read-only so it can be synced, named relative to and
+/// listed: `openat(O_RDONLY | O_DIRECTORY | O_CLOEXEC)`, never `O_PATH`; through
+/// a route, opened for iteration, as the system call's handle is.
 pub fn openDir(io: Io, dir: Handle, sub_path: []const u8) OpenDirError!Handle {
     if (is_windows) return openDirWindows(io, dir, sub_path, false);
     const path = try posix.toPosixPath(sub_path);
@@ -416,7 +417,7 @@ pub fn openDir(io: Io, dir: Handle, sub_path: []const u8) OpenDirError!Handle {
                 if (code == .INTR) continue;
                 return openDirFailure(code);
             },
-            .route => |route| return (try dirOf(dir).openDir(route.io, sub_path, .{})).handle,
+            .route => |route| return (try dirOf(dir).openDir(route.io, sub_path, .{ .iterate = true })).handle,
         }
         const rc = openatRaw(dir, &path, flags, 0);
         const e = errnoOf(rc);
@@ -1699,7 +1700,7 @@ pub fn openDirWindows(io: Io, root: windows.HANDLE, sub_path: []const u8, flush_
         windows.FILE.CREATE_DISPOSITION.OPEN,     windows.FILE.MODE{ .DIRECTORY_FILE = true, .IO = .SYNCHRONOUS_NONALERT },
     })) {
         .code => |c| c,
-        .route => |route| return (try dirOf(root).openDir(route.io, if (sub_path.len == 0) "." else sub_path, .{})).handle,
+        .route => |route| return (try dirOf(root).openDir(route.io, if (sub_path.len == 0) "." else sub_path, .{ .iterate = !flush_only })).handle,
     };
     if (status != .SUCCESS) return openDirFailureNt(status);
     return handle;
