@@ -342,9 +342,10 @@ fn syncFileRange(fd: posix.fd_t, offset: u64, len: u64) usize {
 
 /// `close`, exactly once. EINTR means closed: Linux releases the descriptor
 /// whatever `close` returns, so a second call could close another thread's
-/// file. EIO (an NFS deferred write) is a failed sync.
+/// file. EIO (an NFS deferred write) is a failed sync. POSIX alone: Windows reports nothing
+/// at a handle's close, and a temp's handle there is released by its owner.
 pub fn close(io: Io, handle: Handle, path: ?[]const u8) Io.File.SyncError!void {
-    if (is_windows) return closeWindows(io, handle, path);
+    if (comptime is_windows) @compileError("close is POSIX's: a Windows handle is released by its owner");
     const e: posix.E = switch (decide(io, .close, path) catch .system) {
         .code => |code| blk: {
             // The hook decided what close says; the descriptor still goes,
@@ -1627,12 +1628,6 @@ pub fn flushExWindows(io: Io, blocking: ?*Blocking, handle: windows.HANDLE, flag
     if (status == .SUCCESS) return;
     if (isRefusalNt(status)) return error.Refused;
     return ntSyncFailure(status);
-}
-
-fn closeWindows(io: Io, handle: windows.HANDLE, path: ?[]const u8) Io.File.SyncError!void {
-    // Whatever the hook says, the handle goes, exactly once.
-    _ = decide(io, .close, path) catch .system;
-    closeRouted(io, handle);
 }
 
 /// A name as NT wants it relative to `root`: WTF-16, slashes turned round.
