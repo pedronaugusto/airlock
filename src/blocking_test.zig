@@ -84,11 +84,11 @@ test "blocking hook cancellation preserves prepublish and postpublish states" {
 test "blocking hook leaves shakedown refusal retries and final sync failures intact" {
     // The BSDs' chain is one call, their plain fsync, so a refusal of it has
     // no fallback to count: there the plan only interrupts it once.
-    const bsd = !builtin.os.tag.isDarwin() and builtin.os.tag != .linux and builtin.os.tag != .windows;
-    const first: seam.Call = if (builtin.os.tag.isDarwin()) .sync_full else if (bsd) .sync_plain else .sync_data;
-    const refused: seam.Code = if (builtin.os.tag == .windows) .INVALID_PARAMETER else .INVAL;
-    const interrupted: seam.Code = if (builtin.os.tag == .windows) .CANCELLED else .INTR;
-    const failed: seam.Code = if (builtin.os.tag == .windows) .IO_DEVICE_ERROR else .IO;
+    const bsd = !builtin.target.os.tag.isDarwin() and builtin.target.os.tag != .linux and builtin.target.os.tag != .windows;
+    const first: seam.Call = if (builtin.target.os.tag.isDarwin()) .sync_full else if (bsd) .sync_plain else .sync_data;
+    const refused: seam.Code = if (builtin.target.os.tag == .windows) .INVALID_PARAMETER else .INVAL;
+    const interrupted: seam.Code = if (builtin.target.os.tag == .windows) .CANCELLED else .INTR;
+    const failed: seam.Code = if (builtin.target.os.tag == .windows) .IO_DEVICE_ERROR else .IO;
     var s: harness.Scratch = .init();
     defer s.cleanup();
     const plan: []const seam.Plan.Entry = if (bsd) &.{seam.fail(first, 1, interrupted)} else &.{ seam.fail(first, 1, interrupted), seam.fail(first, 2, refused) };
@@ -98,7 +98,7 @@ test "blocking hook leaves shakedown refusal retries and final sync failures int
     defer file.close(h.io());
     var e: Executor = .{};
     const reached = try airlock.syncFile(h.io(), file, .{ .blocking = e.hook() });
-    try testing.expectEqual(if (builtin.os.tag.isDarwin()) airlock.Reached.written else airlock.Reached.full, reached);
+    try testing.expectEqual(if (builtin.target.os.tag.isDarwin()) airlock.Reached.written else airlock.Reached.full, reached);
     try testing.expectEqual(1, e.calls.load(.monotonic).raw());
     try testing.expectEqual(if (bsd) 2 else 3, h.syncs());
     h.setPlan(&.{seam.always(first, failed)});
@@ -131,7 +131,7 @@ test "blocking hook reaches batch fences kept files and all name operations" {
     _ = try airlock.rename(io, s.dir(), "published", s.dir(), "renamed", .{ .sync = sync });
     _ = try airlock.remove(io, s.dir(), "renamed", .{ .sync = sync });
     _ = try airlock.makePath(io, s.dir(), "a/b", .{ .sync = sync });
-    if (builtin.os.tag != .windows) _ = try airlock.symLinkOrRefuse(io, s.dir(), "kept", "link", .{ .sync = sync });
+    if (builtin.target.os.tag != .windows) _ = try airlock.symLinkOrRefuse(io, s.dir(), "kept", "link", .{ .sync = sync });
     try testing.expectEqual(h.syncs(), e.workers.load(.monotonic).raw());
     try testing.expectEqual(e.calls.load(.monotonic).raw(), e.workers.load(.monotonic).raw());
 }
@@ -158,7 +158,7 @@ test "blocking hook permits concurrent batch jobs and reads errno on the worker"
     }
     try testing.expect((try b.commit(io, .{ .parallel = 16, .blocking = e.hook() })).atLeast(.data));
     try testing.expectEqual(h.syncs(), e.workers.load(.monotonic).raw());
-    if (builtin.os.tag == .linux) {
+    if (builtin.target.os.tag == .linux) {
         const sys = @import("sys.zig");
         try testing.expectError(error.BadHandle, sys.linuxFsync(io, e.hook(), -1, .sync_full, null));
     }

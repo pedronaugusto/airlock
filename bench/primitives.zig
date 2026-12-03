@@ -11,7 +11,7 @@ pub const Error = error{ Refused, InputOutput };
 extern "ntdll" fn NtFlushBuffersFileEx(windows.HANDLE, windows.ULONG, ?*anyopaque, windows.ULONG, *windows.IO_STATUS_BLOCK) callconv(.winapi) windows.NTSTATUS;
 
 pub fn sync(handle: Io.File.Handle, kind: Kind) Error!void {
-    if (builtin.os.tag == .windows) {
+    if (builtin.target.os.tag == .windows) {
         var iosb: windows.IO_STATUS_BLOCK = undefined;
         const status = switch (kind) {
             .nt_full => windows.ntdll.NtFlushBuffersFile(handle, &iosb),
@@ -28,7 +28,7 @@ pub fn sync(handle: Io.File.Handle, kind: Kind) Error!void {
     }
     while (true) {
         // Read errno on this thread, immediately after the syscall.
-        const code = if (builtin.os.tag == .linux) linux.errno(switch (kind) {
+        const code = if (builtin.target.os.tag == .linux) linux.errno(switch (kind) {
             .fsync => linux.fsync(handle),
             .fdatasync => linux.fdatasync(handle),
             else => unreachable,
@@ -36,8 +36,8 @@ pub fn sync(handle: Io.File.Handle, kind: Kind) Error!void {
             .fsync => std.c.fsync(handle),
             .fdatasync => std.c.fdatasync(handle),
             // Darwin's rows alone ask for these.
-            .full => if (comptime builtin.os.tag.isDarwin()) std.c.fcntl(handle, std.c.F.FULLFSYNC, @as(c_int, 0)) else unreachable,
-            .barrier => if (comptime builtin.os.tag.isDarwin()) std.c.fcntl(handle, std.c.F.BARRIERFSYNC, @as(c_int, 0)) else unreachable,
+            .full => if (comptime builtin.target.os.tag.isDarwin()) std.c.fcntl(handle, std.c.F.FULLFSYNC, @as(c_int, 0)) else unreachable,
+            .barrier => if (comptime builtin.target.os.tag.isDarwin()) std.c.fcntl(handle, std.c.F.BARRIERFSYNC, @as(c_int, 0)) else unreachable,
             else => unreachable,
         });
         switch (code) {

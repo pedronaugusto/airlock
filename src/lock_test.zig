@@ -163,7 +163,7 @@ test "a suffixed temp is refused a separator, and a name past the longest" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     try testing.expectError(error.BadPathName, airlock.create(io, tmp.dir, "x", .{ .temp = .{ .suffix = "/lock" } }));
-    const long: [std.fs.max_name_bytes]u8 = @splat('n');
+    const long: [std.Io.Dir.max_name_bytes]u8 = @splat('n');
     try testing.expectError(error.NameTooLong, airlock.create(io, tmp.dir, &long, .{ .temp = .{ .suffix = ".lock" } }));
 }
 

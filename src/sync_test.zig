@@ -291,7 +291,7 @@ fn mappedFile(s: *harness.Scratch) !struct { file: Io.File, map: Io.File.MemoryM
 }
 
 test "a mapped range is written back, then synced as its file at each level" {
-    if (builtin.os.tag != .linux and !is_darwin and !is_windows) return error.SkipZigTest;
+    if (builtin.target.os.tag != .linux and !is_darwin and !is_windows) return error.SkipZigTest;
     const io = testing.io;
     var s: harness.Scratch = .init();
     defer s.cleanup();
@@ -323,7 +323,7 @@ test "a mapped range is written back, then synced as its file at each level" {
 }
 
 test "a failed writeback of a mapped range is returned, and no sync follows it" {
-    if (builtin.os.tag != .linux and !is_darwin and !is_windows) return error.SkipZigTest;
+    if (builtin.target.os.tag != .linux and !is_darwin and !is_windows) return error.SkipZigTest;
     const io = testing.io;
     var s: harness.Scratch = .init();
     defer s.cleanup();

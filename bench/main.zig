@@ -88,12 +88,12 @@ const hook_rows = [_]Row{
 
 const rows = hook_rows ++ probe_rows ++ replace_rows ++ mapped_rows ++ batch_rows ++ op_rows ++ ab_rows;
 
-const primitive_rows = if (builtin.os.tag == .windows) [_]Row{
+const primitive_rows = if (builtin.target.os.tag == .windows) [_]Row{
     .{ .name = "probe/raw/nt-full", .ops = 1000, .op = probeRaw, .primitive = .nt_full },
     .{ .name = "probe/raw/nt-data", .ops = 1000, .op = probeRaw, .primitive = .nt_data },
     .{ .name = "probe/raw/nt-write-data", .ops = 1000, .op = probeRaw, .primitive = .nt_write_data },
     .{ .name = "probe/raw/nt-writeout", .ops = 1000, .op = probeRaw, .primitive = .nt_writeout },
-} else if (builtin.os.tag.isDarwin()) [_]Row{
+} else if (builtin.target.os.tag.isDarwin()) [_]Row{
     .{ .name = "probe/raw/fsync", .ops = 1000, .op = probeRaw, .primitive = .fsync },
     .{ .name = "probe/raw/fdatasync", .ops = 1000, .op = probeRaw, .primitive = .fdatasync },
     .{ .name = "probe/raw/full", .ops = 1000, .op = probeRaw, .primitive = .full },
@@ -297,7 +297,7 @@ pub fn main(init: std.process.Init) !void {
         const per_second = @as(f64, @floatFromInt(row.ops * @max(row.n, 1))) * std.time.ns_per_s / @as(f64, @floatFromInt(@max(total, 1)));
         const tally = if (row.primitive != null) switch (row.primitive.?) {
             .barrier => Tally{ .b = 1, .raw_calls = 1 },
-            .fsync, .fdatasync => if (builtin.os.tag.isDarwin()) Tally{ .w = 1, .raw_calls = 1 } else Tally{ .f = 1, .raw_calls = 1 },
+            .fsync, .fdatasync => if (builtin.target.os.tag.isDarwin()) Tally{ .w = 1, .raw_calls = 1 } else Tally{ .f = 1, .raw_calls = 1 },
             .nt_writeout, .nt_write_data => Tally{ .w = 1, .raw_calls = 1 },
             else => Tally{ .f = 1, .raw_calls = 1 },
         } else try tallyRow(&ctx, &row);
@@ -546,9 +546,9 @@ fn tallyRow(ctx: *Context, row: *const Row) !Tally {
     counted.io = h.io();
     try row.op(&counted, row, row.ops);
     var tally: Tally = .{
-        .w = h.count(.sync_writeout) + (if (builtin.os.tag.isDarwin()) h.count(.sync_plain) else 0),
+        .w = h.count(.sync_writeout) + (if (builtin.target.os.tag.isDarwin()) h.count(.sync_plain) else 0),
         .b = h.count(.sync_barrier),
-        .f = h.count(.sync_full) + h.count(.sync_dir) + h.count(.sync_data) + (if (builtin.os.tag.isDarwin()) 0 else h.count(.sync_plain)),
+        .f = h.count(.sync_full) + h.count(.sync_dir) + h.count(.sync_data) + (if (builtin.target.os.tag.isDarwin()) 0 else h.count(.sync_plain)),
     };
     for (std.meta.tags(seam.Call)) |call| tally.raw_calls += h.count(call);
     return tally;

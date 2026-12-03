@@ -270,7 +270,7 @@ fn createTemp(p: *Staged, io: Io, options: CreateOptions, mode: Io.File.Permissi
 pub const max_prefix = 32;
 /// The longest temp name held inline: a name as long as the platform
 /// allows, for a suffixed one.
-pub const max_temp_name = @max(64, std.fs.max_name_bytes);
+pub const max_temp_name = @max(64, std.Io.Dir.max_name_bytes);
 /// How many base32 characters follow the prefix.
 pub const random_len = 26;
 

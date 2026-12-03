@@ -66,7 +66,7 @@ pub fn main(init: std.process.Init) !void {
         i += 1;
         if (std.mem.eql(u8, option, "--dir")) config.target = args[i] else if (std.mem.eql(u8, option, "--other-dir")) config.other_target = args[i] else if (std.mem.eql(u8, option, "--filter")) config.filter = args[i] else if (std.mem.eql(u8, option, "--rounds")) config.rounds = try std.fmt.parseInt(usize, args[i], 10) else if (std.mem.eql(u8, option, "--n")) config.n = try std.fmt.parseInt(usize, args[i], 10) else if (std.mem.eql(u8, option, "--parallel")) config.parallel = try std.fmt.parseInt(u8, args[i], 10) else if (std.mem.eql(u8, option, "--size")) config.size = try std.fmt.parseInt(usize, args[i], 10) else return error.UnknownArgument;
     }
-    if (!builtin.os.tag.isDarwin()) return;
+    if (!builtin.target.os.tag.isDarwin()) return;
     if (config.n == 0 or config.rounds == 0 or config.parallel == 0) return error.EmptyWorkload;
     const io = init.io;
     const a = init.gpa;

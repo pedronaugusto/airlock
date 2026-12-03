@@ -8,7 +8,7 @@ const seam = @import("airlock.testing");
 const harness = @import("testing/harness.zig");
 
 test "Darwin batch schedules each writeout and falls back when concurrency is unavailable" {
-    if (!builtin.os.tag.isDarwin()) return error.SkipZigTest;
+    if (!builtin.target.os.tag.isDarwin()) return error.SkipZigTest;
     for ([_]bool{ false, true }) |unavailable| {
         var scratch: harness.Scratch = .init();
         defer scratch.cleanup();
@@ -39,7 +39,7 @@ test "Darwin batch schedules each writeout and falls back when concurrency is un
 }
 
 test "Darwin concurrent writeout failures belong to the first slot and publish nothing" {
-    if (!builtin.os.tag.isDarwin()) return error.SkipZigTest;
+    if (!builtin.target.os.tag.isDarwin()) return error.SkipZigTest;
     for ([_]bool{ false, true }) |cancel| {
         var scratch: harness.Scratch = .init();
         defer scratch.cleanup();
@@ -71,7 +71,7 @@ test "Darwin concurrent writeout failures belong to the first slot and publish n
 }
 
 test "Darwin concurrent writeout refusal never upgrades an unsynced file" {
-    if (!builtin.os.tag.isDarwin()) return error.SkipZigTest;
+    if (!builtin.target.os.tag.isDarwin()) return error.SkipZigTest;
     var scratch: harness.Scratch = .init();
     defer scratch.cleanup();
     const h = try seam.Seam.create(testing.allocator, testing.io, .{ .plan = &.{seam.fail(.sync_writeout, 1, .INVAL)} });
