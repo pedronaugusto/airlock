@@ -344,8 +344,9 @@ fn syncFileRange(fd: posix.fd_t, offset: u64, len: u64) usize {
 /// whatever `close` returns, so a second call could close another thread's
 /// file. EIO (an NFS deferred write) is a failed sync. POSIX alone: Windows reports nothing
 /// at a handle's close, and a temp's handle there is released by its owner.
-pub fn close(io: Io, handle: Handle, path: ?[]const u8) Io.File.SyncError!void {
-    if (comptime is_windows) @compileError("close is POSIX's: a Windows handle is released by its owner");
+pub const close = if (!is_windows) closeImpl else @compileError("close is POSIX's: a Windows handle is released by its owner");
+
+fn closeImpl(io: Io, handle: Handle, path: ?[]const u8) Io.File.SyncError!void {
     const e: posix.E = switch (decide(io, .close, path) catch .system) {
         .code => |code| blk: {
             // The hook decided what close says; the descriptor still goes,
