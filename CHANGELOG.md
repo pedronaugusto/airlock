@@ -6,12 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-18
+
 ### Added
 
 - `lint_rules`: AR001 ("durability"), a ban on by default that glint holds a program importing airlock to: `std.Io.File.sync`, `std.Io.Dir.createFileAtomic`, `std.Io.File.Atomic`, `std.Io.Dir.symLinkAtomic`, `std.posix.fdatasync` and `std.posix.syncfs`, and the C symbols `fsync`, `fdatasync`, `syncfs`, `NtFlushBuffersFile` and `NtFlushBuffersFileEx`, each with the airlock call that replaces it (`syncFile`, `syncDir`, `create`, `writeFile`, `Pending`, `symLink`, `Batch`). The raw bindings under `std.os.linux` and `std.c` are glint's own P007 ban outside a package's seams.
 
 ### Changed
 
+- Development on preflight bac11ce, 0.20.2's final head, and shakedown f0a774c, the one it pins: the consumer check takes its packages from the manifest, where the build named aegis by hand.
 - `sys.close` is declared for POSIX targets alone: on Windows the declaration is the compile error, where its body was, so a check of airlock's API for each target passes over it there, as it does any declaration a target does not have. A program that calls it compiles and behaves as before.
 
 ### Fixed

@@ -100,12 +100,11 @@ pub fn dev(b: *std.Build, tools: type) void {
             .optimize = optimize,
         },
     });
-    // A project that depends on airlock by path, with no packages to
-    // fetch: the build a consumer gets.
+    // A project that depends on airlock by path, with the packages its
+    // manifest names: the build a consumer gets.
     tools.preflight.addConsumerCheck(b, p, .{
         .package = "airlock",
         .program = p.path("ci/consumer.zig"),
-        .packages = &.{p.dependency("aegis", .{ .target = target, .optimize = optimize })},
     });
 }
 

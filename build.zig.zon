@@ -1,6 +1,6 @@
 .{
     .name = .airlock,
-    .version = "0.8.0",
+    .version = "0.8.1",
     .minimum_zig_version = "0.17.0",
     .fingerprint = 0xba8f3100e8eefbad,
     // What a consumer fetches: the module and its documents. The tests,
@@ -22,13 +22,13 @@
     },
     .dev_dependencies = .{
         .shakedown = .{
-            .url = "git+https://github.com/pedronaugusto/shakedown#73426f3b7deca679a817f71f4e2c394deaf99b72",
-            .hash = "shakedown-0.6.0-BR8U49q-HACljmv9IHxsUOm4bA2HTgJ6EWiD6-Q93s4E",
+            .url = "git+https://github.com/pedronaugusto/shakedown#f0a774c863ea766fc160e6084a9b580a8c0eb93b",
+            .hash = "shakedown-0.7.0-BR8U42nOHACeWEaVduefdoCZ7pmy2kI55wo4oZwMGg5Q",
         },
 
         .preflight = .{
-            .url = "git+https://github.com/pedronaugusto/preflight#ee424dd85c1e5cbaa292bb8f7b30ef8733332282",
-            .hash = "preflight-0.19.0-LX1ZwjAOIQAq0Q4Wj74l0EOsJIlz40zk71zn378AmvC2",
+            .url = "git+https://github.com/pedronaugusto/preflight#bac11ce5499c11bf49048750b0c84b431d0d916c",
+            .hash = "preflight-0.20.0-LX1ZwlHzMwABdR4pSngt3azbDomTFF0AnmdCzL8SVHSu",
         },
     },
 }
