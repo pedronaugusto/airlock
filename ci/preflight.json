@@ -1,4 +1,5 @@
 {
+  "site": {"description": "Durable files for Zig: crash-safe writes and syncs, per platform", "category": "system", "license": "MIT"},
   "policy": "family",
   "sources": [
     "src"
