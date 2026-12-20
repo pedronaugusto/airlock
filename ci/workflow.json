@@ -9,5 +9,15 @@
     "x86_64-macos",
     "aarch64-macos"
   ],
-  "hardened": true
+  "hardened": true,
+  "toolchain": {
+    "tag": "v0.21.1",
+    "hashes": {
+      "linux-zig-0.17.0": "N-V-__8AAPACHgU9ExPCzFDqOWAVo5M9Np8pjWN5y-HroHLi",
+      "linux-arm-zig-0.17.0": "N-V-__8AALgBAQXpDZzIE0RFWQaekT7dCzYCCgiyxDO7boBJ",
+      "macos-zig-0.17.0": "N-V-__8AAJgbxQAjPpAv6y4su56f1W69lMx4kU-_E29l2AHz",
+      "windows-zig-0.17.0": "N-V-__8AAAC-0gBXkehHGmr8ji4n5-EcYtrvv7q_kmWY9bfm",
+      "windows-arm-zig-0.17.0": "N-V-__8AAAAqtgDYCnaUvvq7GGqWO3vsxX7na1iVLiR8eopF"
+    }
+  }
 }
