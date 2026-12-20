@@ -10,6 +10,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Development on preflight 0.23.1, the workflow generated for it; `site` in ci/preflight.json says what the package
   is in a release's `site.json`.
+- The development build pins shakedown 0.8.0, its release, where it pinned commit f0a774c.
 - Development on preflight 0.21.1, the workflow generated for it.
 
 ## [0.8.1] - 2026-12-18
