@@ -149,6 +149,18 @@ test "renamePreserve says a name is taken where the system answers for something
     try testing.expectEqualStrings("2", s.read("b", &buffer).?);
 }
 
+test "renamePreserve does not call a busy name taken when it is the file's own in another case" {
+    if (!is_windows) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    try s.write("a", "1");
+    const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{seam.always(preserving, .SHARING_VIOLATION)} });
+    defer h.destroy();
+    try testing.expectError(error.FileBusy, airlock.renamePreserve(h.io(), s.dir(), "a", s.dir(), "A", .{ .busy_deadline = .zero }));
+    var buffer: [4]u8 = undefined;
+    try testing.expectEqualStrings("1", s.read("a", &buffer).?);
+}
+
 test "renamePreserve without the system's own rename links and removes, and refuses without links" {
     if (is_windows or !is_tested_os) return error.SkipZigTest;
     var s: harness.Scratch = .init();

@@ -117,7 +117,7 @@ fn renameNew(io: Io, old_dir: Io.Dir, old: []const u8, new_dir: Io.Dir, new: []c
         error.CrossDevice,
         error.ReadOnlyFileSystem,
         error.OperationUnsupported,
-        => if (try isTaken(io, new_dir, new)) error.PathAlreadyExists else err,
+        => if (try isTaken(io, old_dir, old, new_dir, new)) error.PathAlreadyExists else err,
         else => err,
     };
     if (how == .linked) try dropLinked(io, old_dir, old, new_dir, new, options.diagnostics);
@@ -164,12 +164,16 @@ fn dropLinked(io: Io, old_dir: Io.Dir, old: []const u8, new_dir: Io.Dir, new: []
     };
 }
 
-/// Whether something is at `name`, a link itself and not what it names.
-/// What cannot be asked is not known to be there.
-fn isTaken(io: Io, dir: Io.Dir, name: []const u8) Io.Cancelable!bool {
-    return try identify(io, dir, name, false) != null;
+/// Whether something is at `new`, a link itself and not what it names.
+/// What cannot be asked is not known to be there. On Windows `old`'s own
+/// file there is `old`'s name spelled another way, `isSameFile` having told
+/// every other name of it apart: that name is not taken, only busy or denied.
+fn isTaken(io: Io, old_dir: Io.Dir, old: []const u8, new_dir: Io.Dir, new: []const u8) Io.Cancelable!bool {
+    const there = try identify(io, new_dir, new, false) orelse return false;
+    return !is_windows or !sameId(there, try identify(io, old_dir, old, false));
 }
 
+/// The identity of what is at `name`, or null where it cannot be asked.
 fn identify(io: Io, dir: Io.Dir, name: []const u8, follow: bool) Io.Cancelable!?sys.Id {
     return sys.statIdPath(io, dir.handle, name, follow) catch |err| return switch (err) {
         error.Canceled => error.Canceled,
@@ -254,7 +258,7 @@ fn renameWindows(io: Io, old_dir: Io.Dir, old: []const u8, new_dir: Io.Dir, new:
             .collision => return .taken,
             .denied, .sharing => {
                 // Denied for what is there: no wait ends that.
-                if (!replace and try isTaken(io, new_dir, new)) return .taken;
+                if (!replace and try isTaken(io, old_dir, old, new_dir, new)) return .taken;
                 if (try backoff.wait(io)) continue;
                 return if (outcome == .denied) error.AccessDenied else error.FileBusy;
             },
