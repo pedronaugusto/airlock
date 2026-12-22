@@ -189,6 +189,7 @@ pub const Operation = struct {
         const durable = s.returned and s.reached.atLeast(.data);
         const cwd = Io.Dir.cwd();
         if (s.kind == .lock) try checkLock(io, gpa, durable);
+        if (s.kind == .rename_preserve) try expectOneName(io);
         switch (s.kind) {
             .sync_file => if (durable) try expectContents(io, "a", "new"),
             .remove => if (durable) try testing.expectError(error.FileNotFound, cwd.statFile(io, "a", .{})),
@@ -244,6 +245,22 @@ fn expectNoTemps(io: Io) !void {
             if (std.mem.startsWith(u8, entry.name, ".")) return error.TempLeft;
         }
     }
+}
+
+/// The file renamed is whole under its old name or its new one, never
+/// under neither and never under both.
+fn expectOneName(io: Io) !void {
+    var found: usize = 0;
+    for ([_][]const u8{ "src", "b" }) |name| {
+        var buffer: [16]u8 = undefined;
+        const got = Io.Dir.cwd().readFile(io, name, &buffer) catch |err| switch (err) {
+            error.FileNotFound => continue,
+            else => |e| return e,
+        };
+        try testing.expectEqualStrings("new", got);
+        found += 1;
+    }
+    try testing.expectEqual(@as(usize, 1), found);
 }
 
 fn expectContents(io: Io, name: []const u8, expected: []const u8) !void {
