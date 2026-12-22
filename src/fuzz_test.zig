@@ -309,3 +309,50 @@ fn fuzzEscapes(_: void, c: *Case) !void {
     // Off Windows, only what the model sees escapes.
     if (builtin.target.os.tag != .windows) try testing.expect(bad or rooted or !named);
 }
+
+test "the Windows rules refuse the first component that escapes, and every path the host's own do" {
+    try shakedown.check(testing.allocator, {}, fuzzWindowsEscapes, .{});
+}
+
+/// A component, and why it escapes by the Windows rules.
+const Part = struct { name: []const u8, why: ?paths.Escape };
+
+const parts = [_]Part{
+    .{ .name = "a", .why = null },
+    .{ .name = "b.txt", .why = null },
+    .{ .name = "com10", .why = null },
+    .{ .name = "", .why = null },
+    .{ .name = ".", .why = null },
+    .{ .name = "..", .why = .parent },
+    .{ .name = "a\x00", .why = .nul },
+    .{ .name = "C:", .why = .colon },
+    .{ .name = "a:b", .why = .colon },
+    .{ .name = "nul .txt", .why = .device },
+    .{ .name = "COM0", .why = .device },
+    .{ .name = "a.", .why = .trailing },
+    .{ .name = ".. ", .why = .trailing },
+};
+
+fn fuzzWindowsEscapes(_: void, c: *Case) !void {
+    var buffer: [128]u8 = undefined;
+    var path: std.ArrayList(u8) = .initBuffer(&buffer);
+    var expected: ?paths.Escape = null;
+    var named = false;
+    const count = gen.intRange(c.source, usize, 0, 8);
+    for (0..count) |i| {
+        if (i != 0) path.appendAssumeCapacity(gen.oneOf(c.source, u8, "/\\"));
+        const part = gen.oneOf(c.source, Part, &parts);
+        path.appendSliceAssumeCapacity(part.name);
+        if (expected == null) expected = part.why;
+        if (part.name.len != 0 and !std.mem.eql(u8, part.name, ".")) named = true;
+    }
+    if (path.items.len != 0 and (path.items[0] == '/' or path.items[0] == '\\')) expected = .absolute;
+    if (expected == null and !named) expected = .empty;
+    const found = paths.windowsEscapes(path.items) orelse {
+        try testing.expectEqual(null, expected);
+        try testing.expectEqual(null, paths.escapes(path.items));
+        return;
+    };
+    try testing.expectEqual(expected, found.why);
+    try testing.expect(found.start <= found.end and found.end <= path.items.len);
+}

@@ -113,6 +113,11 @@ pub const Refusal = names.Refusal;
 pub const Escape = @import("paths.zig").Escape;
 /// Whether a path escapes by its text alone, with no file system asked.
 pub const escapes = @import("paths.zig").escapes;
+/// `escapes` by the Windows rules on every host, for names that may be
+/// unpacked on another system.
+pub const windowsEscapes = @import("paths.zig").windowsEscapes;
+/// Where a path escapes, and why: what `escapes` and `windowsEscapes` give.
+pub const Escaped = @import("paths.zig").Escaped;
 /// What `hardLink` can fail with.
 pub const HardLinkError = names.HardLinkError;
 /// A second name for a file, never replacing one: `linkat`, or Windows's

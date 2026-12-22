@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `windowsEscapes(path)`: `escapes` by the Windows rules on every host, for a reader of archives whose names may be unpacked on another system. `\` separates, and a drive letter, a stream, a component Windows strips and a device name escape. The device names are `CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, and `COM` or `LPT` with a digit or a superscript one, two or three, with any extension and spaces before it. `Escaped`, what it and `escapes` return, is public by name.
+
 ## [0.8.3] - 2026-12-22
 
 ### Added

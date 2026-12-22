@@ -8,8 +8,18 @@ const std = @import("std");
 
 const is_windows = builtin.target.os.tag == .windows;
 
+/// Whose reading of a name a check goes by.
+const Rules = enum { posix, windows };
+
+/// The rules of the system airlock is built for.
+const host: Rules = if (is_windows) .windows else .posix;
+
 pub fn isSeparator(c: u8) bool {
-    return c == '/' or (is_windows and c == '\\');
+    return separates(host, c);
+}
+
+fn separates(comptime rules: Rules, c: u8) bool {
+    return c == '/' or (rules == .windows and c == '\\');
 }
 
 /// Where the last component of `path` starts: after its last separator,
@@ -73,11 +83,13 @@ pub const Components = struct {
 };
 
 /// Why a path from untrusted input does not stay beneath the directory it
-/// is resolved in.
+/// is resolved in. The reasons marked Windows are the Windows rules':
+/// `escapes` gives them on Windows, `windowsEscapes` on every host.
 pub const Escape = enum {
     /// No component: empty, separators alone, or `.` alone.
     empty,
-    /// It starts at a root: a separator (on Windows a UNC share too).
+    /// It starts at a root: a separator (Windows: `\`, and so a UNC share,
+    /// too).
     absolute,
     /// A `..` component.
     parent,
@@ -86,14 +98,16 @@ pub const Escape = enum {
     /// Windows: a `:`, a drive (`C:x` is relative to that drive's own
     /// directory) or an alternate data stream (`a:b`).
     colon,
-    /// Windows: a device name (`CON`, `NUL`, `AUX`, `PRN`, `COM1`, `LPT1`,
-    /// ... with any extension), which names the device in every directory.
+    /// Windows: a device name, which names the device in every directory:
+    /// `CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, and `COM` or `LPT`
+    /// with a digit or a superscript one, two or three, in any case, with
+    /// any extension and spaces before it.
     device,
     /// Windows: a component ending in `.` or a space, which Windows strips
     /// (`.. ` is `..`).
     trailing,
     /// A component is a symbolic link (on Windows a junction too): found by
-    /// the walk, not by `escapes`.
+    /// the walk, not by a path's text.
     link,
 };
 
@@ -102,16 +116,28 @@ pub const Escaped = struct { why: Escape, start: usize, end: usize };
 
 /// Whether `path`, from untrusted input, stays beneath the directory it is
 /// resolved in by its text alone: null when it does. Empty components and
-/// `.` are passed over; the rules marked Windows hold there alone, where the
-/// system reads names that way. Pure: any input gives bounds inside it.
+/// `.` are passed over; the rules are the host's, so those marked Windows
+/// hold there alone, where the system reads names that way. Pure: any input
+/// gives bounds inside it.
 pub fn escapes(path: []const u8) ?Escaped {
-    if (path.len != 0 and isSeparator(path[0])) return .{ .why = .absolute, .start = 0, .end = 1 };
+    return escapesBy(host, path);
+}
+
+/// As `escapes`, by the Windows rules on every host: `\` separates, and a
+/// drive letter, a stream, a device name or a stripped end escapes. For a
+/// reader of archives, whose names may be unpacked on another system. Pure.
+pub fn windowsEscapes(path: []const u8) ?Escaped {
+    return escapesBy(.windows, path);
+}
+
+fn escapesBy(comptime rules: Rules, path: []const u8) ?Escaped {
+    if (path.len != 0 and separates(rules, path[0])) return .{ .why = .absolute, .start = 0, .end = 1 };
     var named = false;
     var at: usize = 0;
     while (at < path.len) {
-        while (at < path.len and isSeparator(path[at])) at += 1;
+        while (at < path.len and separates(rules, path[at])) at += 1;
         var j = at;
-        while (j < path.len and !isSeparator(path[j])) j += 1;
+        while (j < path.len and !separates(rules, path[j])) j += 1;
         const name = path[at..j];
         defer at = j;
         if (name.len == 0 or std.mem.eql(u8, name, ".")) continue;
@@ -119,7 +145,7 @@ pub fn escapes(path: []const u8) ?Escaped {
             .nul
         else if (std.mem.eql(u8, name, ".."))
             .parent
-        else if (is_windows) windowsEscape(name) else null;
+        else if (rules == .windows) windowsEscape(name) else null;
         if (why) |w| return .{ .why = w, .start = at, .end = j };
         named = true;
     }
@@ -153,32 +179,68 @@ fn isDevice(name: []const u8) bool {
     return digit.len == 2 and digit[0] == 0xc2 and (digit[1] == 0xb9 or digit[1] == 0xb2 or digit[1] == 0xb3);
 }
 
-test "a path escapes by a root, a parent, a NUL, or nothing named; on Windows by a colon, a device or a stripped end" {
+test "a path escapes by a root, a parent, a NUL, or nothing named, by either system's rules" {
     const T = std.testing;
-    try T.expectEqual(null, escapes("a/b/c.txt"));
-    try T.expectEqual(null, escapes("a//./b/"));
-    try T.expectEqual(null, escapes("..a/b..c/...d"));
-    try T.expectEqual(Escape.absolute, escapes("/etc/passwd").?.why);
-    try T.expectEqual(Escape.parent, escapes("a/../../b").?.why);
-    try T.expectEqualStrings("..", "a/../../b"[escapes("a/../../b").?.start..escapes("a/../../b").?.end]);
-    try T.expectEqual(Escape.nul, escapes("a/b\x00c").?.why);
-    for ([_][]const u8{ "", "/", ".", "./.", "//" }) |p| {
-        const e = escapes(p).?;
-        try T.expect(e.why == .empty or e.why == .absolute);
+    for ([_]*const fn ([]const u8) ?Escaped{ &escapes, &windowsEscapes }) |check| {
+        try T.expectEqual(null, check("a/b/c.txt"));
+        try T.expectEqual(null, check("a//./b/"));
+        try T.expectEqual(null, check("..a/b..c/...d"));
+        try T.expectEqual(Escape.absolute, check("/etc/passwd").?.why);
+        try T.expectEqual(Escape.parent, check("a/../../b").?.why);
+        try T.expectEqualStrings("..", "a/../../b"[check("a/../../b").?.start..check("a/../../b").?.end]);
+        try T.expectEqual(Escape.nul, check("a/b\x00c").?.why);
+        for ([_][]const u8{ "", ".", "./." }) |p| try T.expectEqual(Escape.empty, check(p).?.why);
+        for ([_][]const u8{ "/", "//" }) |p| try T.expectEqual(Escape.absolute, check(p).?.why);
     }
-    if (is_windows) {
-        try T.expectEqual(Escape.absolute, escapes("\\\\server\\share\\x").?.why);
-        try T.expectEqual(Escape.colon, escapes("C:x").?.why);
-        try T.expectEqual(Escape.colon, escapes("a/b:stream").?.why);
-        try T.expectEqual(Escape.trailing, escapes("a/.. ").?.why);
-        try T.expectEqual(Escape.trailing, escapes("a/b.").?.why);
-        try T.expectEqual(Escape.device, escapes("a/nul.txt").?.why);
-        try T.expectEqual(Escape.device, escapes("CON").?.why);
-        try T.expectEqual(Escape.device, escapes("com1 .log").?.why);
-        try T.expectEqual(Escape.device, escapes("LPT\xc2\xb9").?.why);
-        try T.expectEqual(null, escapes("console/com10/lpt"));
-    } else {
-        try T.expectEqual(null, escapes("C:x/nul.txt/a. "));
+}
+
+test "the Windows rules hold on every host: a root, a drive, a stream, a stripped end, a parent past a backslash" {
+    const T = std.testing;
+    const Case = struct { path: []const u8, why: Escape, part: []const u8 };
+    for ([_]Case{
+        .{ .path = "\\\\server\\share\\x", .why = .absolute, .part = "\\" },
+        .{ .path = "\\x", .why = .absolute, .part = "\\" },
+        .{ .path = "C:\\x", .why = .colon, .part = "C:" },
+        .{ .path = "C:x", .why = .colon, .part = "C:x" },
+        .{ .path = "a/b:stream", .why = .colon, .part = "b:stream" },
+        .{ .path = "a\\..\\..\\b", .why = .parent, .part = ".." },
+        .{ .path = "a/.. ", .why = .trailing, .part = ".. " },
+        .{ .path = "a\\b.\\c", .why = .trailing, .part = "b." },
+        .{ .path = ".\\", .why = .empty, .part = ".\\" },
+    }) |c| {
+        const found = windowsEscapes(c.path).?;
+        try T.expectEqual(c.why, found.why);
+        try T.expectEqualStrings(c.part, c.path[found.start..found.end]);
+        if (is_windows) try T.expectEqual(found, escapes(c.path).?);
+    }
+    try T.expectEqual(null, windowsEscapes("a\\b\\c.txt"));
+}
+
+test "every Windows device name escapes on every host, in any case, with an extension and spaces before it" {
+    const T = std.testing;
+    const devices = [_][]const u8{ "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$" };
+    const ends = [_][]const u8{ "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "\xc2\xb9", "\xc2\xb2", "\xc2\xb3" };
+    var buffer: [32]u8 = undefined;
+    for (devices) |device| try expectDevice(device);
+    for ([_][]const u8{ "COM", "LPT" }) |port| {
+        for (ends) |end| try expectDevice(try std.mem.print(&buffer, "{s}{s}", .{ port, end }));
+    }
+    for ([_][]const u8{ "console", "nul1", "com", "lpt", "com10", "lpt\xc2\xb4", "conin", "a.nul", "x nul" }) |name| {
+        try T.expectEqual(null, windowsEscapes(name));
+    }
+    if (!is_windows) try T.expectEqual(null, escapes("C:x/nul.txt/a. "));
+}
+
+fn expectDevice(device: []const u8) !void {
+    var buffer: [32]u8 = undefined;
+    for ([_][]const u8{ "", ".txt", " .txt", "  .tar.gz" }) |rest| {
+        const path = try std.mem.print(&buffer, "a/{s}{s}/b", .{ device, rest });
+        for (0..2) |_| {
+            const found = windowsEscapes(path) orelse return error.DeviceNotFound;
+            try std.testing.expectEqual(Escape.device, found.why);
+            try std.testing.expectEqualStrings(path[2 .. path.len - 2], path[found.start..found.end]);
+            for (path) |*c| c.* = std.ascii.toLower(c.*);
+        }
     }
 }
 

@@ -158,6 +158,15 @@ directory the last component is named in and that name, for the caller to
 create, open or rename there; with `create`, the missing directories are made
 and synced on the way, as `makePath` makes them.
 
+`escapes` answers the first half alone, from a path's text, by the host's
+rules, and says which component leaves and why. `windowsEscapes` answers it by
+the Windows rules on every host, for a reader of archives whose names may be
+unpacked on another system: `\` separates too, and a `:` (a drive or a stream),
+a component ending in `.` or a space, and a device name are refused. The device
+names are `CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, and `COM` or `LPT`
+with a digit or a superscript one, two or three, in any case, with any
+extension and spaces before it.
+
 `copyFile` copies a file durably: into a temp next to the destination, as a
 copy-on-write clone where the filesystem makes one (Linux `FICLONE`, Darwin
 `fclonefileat`), else through std's file writer, which copies in the kernel
