@@ -82,7 +82,8 @@ pub const Diagnostics = names.Diagnostics;
 pub const LeftError = names.LeftError;
 /// The errors a sync after a name changed can fail with.
 pub const SyncAfterError = names.SyncAfterError;
-/// The directory syncs and the Windows retry of `rename` and `remove`.
+/// The directory syncs and the Windows retry of `rename`, `renamePreserve`
+/// and `remove`.
 pub const RenameOptions = names.RenameOptions;
 /// What `rename` can fail with.
 pub const RenameError = names.RenameError;
@@ -90,6 +91,11 @@ pub const RenameError = names.RenameError;
 pub const rename = names.rename;
 /// Renames, replacing, with no sync: git's rename.
 pub const renameUnsynced = names.renameUnsynced;
+/// What `renamePreserve` can fail with.
+pub const RenamePreserveError = names.RenamePreserveError;
+/// Renames only where nothing is at the new name, and syncs as `rename`
+/// does; something there is `error.PathAlreadyExists` on every host.
+pub const renamePreserve = names.renamePreserve;
 /// What `remove` can fail with.
 pub const RemoveError = names.RemoveError;
 /// Removes a file and syncs its directory.

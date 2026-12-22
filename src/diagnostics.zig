@@ -17,7 +17,8 @@ pub const Diagnostics = struct {
     /// failed: a symbolic link's temp, left by a `symLink` that failed after
     /// making it; a pending's temp, left by a create, a sync or a write that
     /// failed, or by `discard`, and the temp a no-replace publish by hard
-    /// link leaves as a second name for the file it published; a clone a
+    /// link leaves as a second name for the file it published; the link a
+    /// `renamePreserve` made at the new name and gave up; a clone a
     /// copy made beside its temp; a lock's holder file. A random temp is
     /// `pruneTemps`'s to remove. An exact one is the caller's: a lock file
     /// left behind holds the lock.

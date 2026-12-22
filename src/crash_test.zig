@@ -22,7 +22,7 @@ const os = builtin.target.os.tag;
 const is_tested_os = os == .linux or os.isDarwin() or os == .windows;
 
 /// The operation a crash case runs.
-pub const Kind = enum { replace, create_new, keep_existing, ordered, sync_file, rename, remove, batch, batch_two_dirs, copy_batch, sym_link, make_path, make_path_again, copy, clone, lock };
+pub const Kind = enum { replace, create_new, keep_existing, ordered, sync_file, rename, rename_preserve, remove, batch, batch_two_dirs, copy_batch, sym_link, make_path, make_path_again, copy, clone, lock };
 
 /// The simulated disk's names, as this platform's file systems compare them.
 const names: @FieldType(shakedown.Sim.Fs.Options, "names") = if (os.isDarwin()) .darwin else if (os == .windows) .windows else .posix;
@@ -43,13 +43,13 @@ pub const Operation = struct {
         return switch (s.kind) {
             .batch, .copy_batch => &.{ "a", "b", "c" },
             .batch_two_dirs => &.{ "a", "sub/b", "sub/c" },
-            .rename => &.{"b"},
+            .rename, .rename_preserve => &.{"b"},
             else => &.{"a"},
         };
     }
 
     fn existedBefore(s: *const Operation) bool {
-        return s.kind != .create_new and s.kind != .keep_existing;
+        return s.kind != .create_new and s.kind != .keep_existing and s.kind != .rename_preserve;
     }
 
     pub fn setUp(s: *Operation, sim: *shakedown.Sim) !void {
@@ -58,7 +58,7 @@ pub const Operation = struct {
         if (s.existedBefore()) {
             for (s.dests()) |d| try fs.write(d, "old");
         }
-        if (s.kind == .rename or s.kind == .copy or s.kind == .clone or s.kind == .copy_batch) try fs.write("src", "new");
+        if (s.kind == .rename or s.kind == .rename_preserve or s.kind == .copy or s.kind == .clone or s.kind == .copy_batch) try fs.write("src", "new");
         // A source a writer is still appending to: the copy takes its first bytes.
         if (s.kind == .copy_batch) try fs.write("growing", "new, and more");
         s.h = try Seam.create(sim.allocator(), sim.io(), .{ .plan = s.plan, .trace = .off });
@@ -106,6 +106,7 @@ pub const Operation = struct {
                 s.reached = try airlock.syncFile(io, file, .{ .barrier = s.barrier });
             },
             .rename => s.reached = try airlock.rename(io, dir, "src", dir, "b", .{}),
+            .rename_preserve => s.reached = try airlock.renamePreserve(io, dir, "src", dir, "b", .{}),
             .remove => s.reached = try airlock.remove(io, dir, "a", .{}),
             .sym_link => s.reached = try airlock.symLink(io, dir, "new-target", "a", .{}),
             .make_path => s.reached = (try airlock.makePath(io, dir, "sub/x/y", .{})).reached,
@@ -307,6 +308,10 @@ test "every crash: syncFile" {
 
 test "every crash: rename" {
     try crashes(.rename);
+}
+
+test "every crash: a rename that preserves" {
+    try crashes(.rename_preserve);
 }
 
 test "every crash: remove" {

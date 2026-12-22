@@ -1,4 +1,4 @@
-//! `rename`, `remove` and `FileId`.
+//! `rename`, `renamePreserve`, `remove` and `FileId`.
 const std = @import("std");
 const builtin = @import("builtin");
 const testing = std.testing;
@@ -51,6 +51,167 @@ test "a rename replaces, and a missing source is FileNotFound" {
     var buffer: [4]u8 = undefined;
     try testing.expectEqualStrings("new", s.read("b", &buffer).?);
     try testing.expectError(error.FileNotFound, airlock.rename(testing.io, s.dir(), "gone", s.dir(), "b", .{}));
+}
+
+/// The call a rename that preserves makes first.
+const preserving: seam.Call = if (is_windows) .win_rename_ex else .rename_noreplace;
+
+test "renamePreserve moves a file or a directory to a free name, and syncs as a rename does" {
+    if (!is_tested_os) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    try s.write("a", "1");
+    try s.dir().createDirPath(testing.io, "sub");
+    try s.dir().createDirPath(testing.io, "d");
+    const h = try Seam.create(testing.allocator, testing.io, .{});
+    defer h.destroy();
+    const io = h.io();
+    try testing.expectEqual(airlock.Reached.full, try airlock.renamePreserve(io, s.dir(), "a", s.dir(), "b", .{}));
+    try testing.expectEqual(@as(u32, 1), h.count(.sync_dir));
+    h.reset();
+    // The same base in another directory is another name.
+    try testing.expectEqual(airlock.Reached.full, try airlock.renamePreserve(io, s.dir(), "b", s.dir(), "sub/b", .{}));
+    try testing.expectEqual(@as(u32, 2), h.count(.sync_dir));
+    h.reset();
+    // Below `data` nothing is synced, and nothing claimed.
+    try testing.expectEqual(airlock.Reached.none, try airlock.renamePreserve(io, s.dir(), "d", s.dir(), "sub/d", .{ .sync = .{ .level = .none } }));
+    try testing.expectEqual(@as(u32, 0), h.count(.sync_dir));
+    (try s.dir().openDir(testing.io, "sub/d", .{})).close(testing.io);
+    var buffer: [4]u8 = undefined;
+    try testing.expectEqualStrings("1", s.read("sub/b", &buffer).?);
+    try testing.expectEqual(@as(?[]const u8, null), s.read("a", &buffer));
+    try testing.expectEqual(@as(?[]const u8, null), s.read("b", &buffer));
+    try testing.expectError(error.FileNotFound, airlock.renamePreserve(io, s.dir(), "gone", s.dir(), "new", .{}));
+}
+
+test "renamePreserve leaves whatever is at the new name, and says PathAlreadyExists for each" {
+    if (!is_tested_os) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    const io = testing.io;
+    try s.write("a", "1");
+    try s.write("b", "2");
+    try s.dir().createDirPath(io, "d");
+    try s.dir().createDirPath(io, "e");
+    try airlock.hardLink(io, s.dir(), "a", s.dir(), "second");
+    try airlock.hardLink(io, s.dir(), "a", s.dir(), "d/a");
+    if (!is_windows) try s.dir().symLink(io, "nothing", "dangling", .{});
+    const before = (try s.entries(".")).count;
+    const Pair = struct { from: []const u8, to: []const u8 };
+    for ([_]Pair{
+        .{ .from = "a", .to = "b" },
+        .{ .from = "a", .to = "d" },
+        .{ .from = "d", .to = "b" },
+        .{ .from = "d", .to = "e" },
+        .{ .from = "a", .to = if (is_windows) "b" else "dangling" },
+        // The file itself, by its name, the name by another path, and its
+        // other links.
+        .{ .from = "a", .to = "a" },
+        .{ .from = "a", .to = "./a" },
+        .{ .from = "a", .to = "d/../a" },
+        .{ .from = "d", .to = "d" },
+        .{ .from = "a", .to = "second" },
+        .{ .from = "a", .to = "d/a" },
+    }) |pair| {
+        const result = airlock.renamePreserve(io, s.dir(), pair.from, s.dir(), pair.to, .{});
+        testing.expectError(error.PathAlreadyExists, result) catch |err| {
+            std.debug.print("{s} to {s}\n", .{ pair.from, pair.to });
+            return err;
+        };
+    }
+    var buffer: [4]u8 = undefined;
+    try testing.expectEqual(before, (try s.entries(".")).count);
+    for ([_][]const u8{ "a", "second", "d/a" }) |name| try testing.expectEqualStrings("1", s.read(name, &buffer).?);
+    try testing.expectEqualStrings("2", s.read("b", &buffer).?);
+    // A source that is not there is that, whatever is at the new name.
+    try testing.expectError(error.FileNotFound, airlock.renamePreserve(io, s.dir(), "gone", s.dir(), "b", .{}));
+}
+
+test "renamePreserve says a name is taken where the system answers for something else first" {
+    if (!is_tested_os) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    try s.write("a", "1");
+    try s.write("b", "2");
+    const devices: seam.Code = if (is_windows) .NOT_SAME_DEVICE else .XDEV;
+    const denied: seam.Code = if (is_windows) .ACCESS_DENIED else .ACCES;
+    for ([_]seam.Code{ devices, denied }) |code| {
+        const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{seam.always(preserving, code)} });
+        defer h.destroy();
+        try testing.expectError(error.PathAlreadyExists, airlock.renamePreserve(h.io(), s.dir(), "a", s.dir(), "b", .{}));
+        // Asked once: nothing is waited for while the name is taken.
+        try testing.expectEqual(@as(u32, 1), h.count(preserving));
+        const free = airlock.renamePreserve(h.io(), s.dir(), "a", s.dir(), "c", .{ .busy_deadline = .zero });
+        try testing.expectError(if (code == devices) error.CrossDevice else error.AccessDenied, free);
+    }
+    var buffer: [4]u8 = undefined;
+    try testing.expectEqualStrings("1", s.read("a", &buffer).?);
+    try testing.expectEqualStrings("2", s.read("b", &buffer).?);
+}
+
+test "renamePreserve without the system's own rename links and removes, and refuses without links" {
+    if (is_windows or !is_tested_os) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    try s.write("a", "1");
+    try s.write("taken", "2");
+    const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{seam.always(.rename_noreplace, .INVAL)} });
+    defer h.destroy();
+    try testing.expectEqual(airlock.Reached.full, try airlock.renamePreserve(h.io(), s.dir(), "a", s.dir(), "b", .{}));
+    try testing.expectEqual(@as(u32, 1), h.count(.link));
+    try testing.expectEqual(@as(u32, 1), h.count(.unlink));
+    var buffer: [4]u8 = undefined;
+    try testing.expectEqualStrings("1", s.read("b", &buffer).?);
+    try testing.expectEqual(@as(?[]const u8, null), s.read("a", &buffer));
+    try testing.expectError(error.PathAlreadyExists, airlock.renamePreserve(h.io(), s.dir(), "b", s.dir(), "taken", .{}));
+
+    const nolink = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{
+        seam.always(.rename_noreplace, .INVAL),
+        seam.always(.link, .PERM),
+    } });
+    defer nolink.destroy();
+    try testing.expectError(error.PathAlreadyExists, airlock.renamePreserve(nolink.io(), s.dir(), "b", s.dir(), "taken", .{}));
+    try testing.expectError(error.OperationUnsupported, airlock.renamePreserve(nolink.io(), s.dir(), "b", s.dir(), "c", .{}));
+    try testing.expectEqual(@as(u32, 0), nolink.count(.rename) + nolink.count(.unlink));
+    try testing.expectEqualStrings("1", s.read("b", &buffer).?);
+    try testing.expectEqualStrings("2", s.read("taken", &buffer).?);
+    try testing.expectEqual(@as(?[]const u8, null), s.read("c", &buffer));
+}
+
+test "renamePreserve takes its link away when the old name cannot be removed, and says so when it cannot" {
+    if (is_windows or !is_tested_os) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    try s.write("a", "1");
+    const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{ seam.always(.rename_noreplace, .INVAL), seam.fail(.unlink, 1, .ACCES) } });
+    defer h.destroy();
+    var diagnostics: airlock.Diagnostics = .{};
+    try testing.expectError(error.AccessDenied, airlock.renamePreserve(h.io(), s.dir(), "a", s.dir(), "b", .{ .diagnostics = &diagnostics }));
+    try testing.expectEqual(@as(?airlock.LeftError, null), diagnostics.left);
+    var buffer: [4]u8 = undefined;
+    try testing.expectEqualStrings("1", s.read("a", &buffer).?);
+    try testing.expectEqual(@as(?[]const u8, null), s.read("b", &buffer));
+
+    const stuck = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{ seam.always(.rename_noreplace, .INVAL), seam.always(.unlink, .PERM) } });
+    defer stuck.destroy();
+    try testing.expectError(error.PermissionDenied, airlock.renamePreserve(stuck.io(), s.dir(), "a", s.dir(), "b", .{ .diagnostics = &diagnostics }));
+    try testing.expectEqual(@as(?airlock.LeftError, error.PermissionDenied), diagnostics.left);
+    try testing.expectEqualStrings("1", s.read("a", &buffer).?);
+    try testing.expectEqualStrings("1", s.read("b", &buffer).?);
+}
+
+test "a directory sync that fails after a rename that preserves is PublishedNotDurable" {
+    if (!is_tested_os) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    try s.write("a", "1");
+    const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{seam.always(.sync_dir, seam.io_error)} });
+    defer h.destroy();
+    var diagnostics: airlock.Diagnostics = .{};
+    try testing.expectError(error.PublishedNotDurable, airlock.renamePreserve(h.io(), s.dir(), "a", s.dir(), "b", .{ .diagnostics = &diagnostics }));
+    try testing.expectEqual(@as(?airlock.SyncAfterError, error.InputOutput), diagnostics.cause);
+    var buffer: [4]u8 = undefined;
+    try testing.expectEqualStrings("1", s.read("b", &buffer).?);
 }
 
 test "remove syncs the directory that held the name, even while the file is open" {

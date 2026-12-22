@@ -19,6 +19,7 @@ const SyncOptions = level_mod.SyncOptions;
 const Fallback = level_mod.Fallback;
 
 const is_windows = builtin.target.os.tag == .windows;
+const is_darwin = builtin.target.os.tag.isDarwin();
 
 const diagnostics_mod = @import("diagnostics.zig");
 /// The errors behind `error.PublishedNotDurable`.
@@ -64,8 +65,142 @@ pub fn rename(io: Io, old_dir: Io.Dir, old: []const u8, new_dir: Io.Dir, new: []
 /// the name but not durable, as git renames. On Windows it is retried for
 /// up to `busy_deadline` while a scanner or indexer holds either name.
 pub fn renameUnsynced(io: Io, old_dir: Io.Dir, old: []const u8, new_dir: Io.Dir, new: []const u8, busy_deadline: Io.Duration) Io.Dir.RenameError!void {
-    if (is_windows) return renameWindows(io, old_dir, old, new_dir, new, busy_deadline);
+    if (is_windows) return switch (try renameWindows(io, old_dir, old, new_dir, new, busy_deadline, true)) {
+        .renamed => {},
+        .taken => error.DirNotEmpty,
+    };
     return sys.rename(io, old_dir.handle, old, new_dir.handle, new);
+}
+
+/// What `renamePreserve` can fail with.
+pub const RenamePreserveError = Io.Dir.RenamePreserveError || error{
+    /// The rename happened; a directory sync after it failed or was
+    /// canceled. `diagnostics` says which.
+    PublishedNotDurable,
+};
+
+/// Renames `old` (relative to `old_dir`) to `new` (relative to `new_dir`)
+/// only where nothing is at `new`, then syncs as `rename` does; a level
+/// below `.data` syncs nothing and reaches `.none`. Whatever is at `new`,
+/// a file, a directory, a link to nothing or `old` itself, is left as it is
+/// and the call is `error.PathAlreadyExists`, the same on every host. A new
+/// spelling of `old`'s own name, where the file system reads both as one
+/// name (another case), is the file system's to rename or refuse.
+///
+/// The check and the rename are one step (`renameat2(NOREPLACE)`,
+/// `renameatx_np(RENAME_EXCL)`, a Windows rename that does not replace). A
+/// file system without that step is given a hard link at `new`, which never
+/// replaces, and `old` is removed after it: a crash between the two leaves
+/// the file under both names. An `old` that cannot be removed fails the
+/// call, and the link is taken away again; `diagnostics` says when it could
+/// not be. Without hard links either, or where `old` is a directory, which
+/// has none, it is `error.OperationUnsupported`, and nothing changed.
+pub fn renamePreserve(io: Io, old_dir: Io.Dir, old: []const u8, new_dir: Io.Dir, new: []const u8, options: RenameOptions) RenamePreserveError!Reached {
+    try renameNew(io, old_dir, old, new_dir, new, options);
+    if (@backingInt(options.sync.level) < @backingInt(Level.data)) return .none;
+    return syncRenamed(io, old_dir, old, new_dir, new, options) catch |err| return notDurable(options.diagnostics, err);
+}
+
+fn renameNew(io: Io, old_dir: Io.Dir, old: []const u8, new_dir: Io.Dir, new: []const u8, options: RenameOptions) Io.Dir.RenamePreserveError!void {
+    if (is_darwin or is_windows) {
+        if (try isSameFile(io, old_dir, old, new_dir, new)) return error.PathAlreadyExists;
+    }
+    const how = claim(io, old_dir, old, new_dir, new, options.busy_deadline) catch |err| return switch (err) {
+        // What a system may answer before it looks at `new`.
+        error.AccessDenied,
+        error.PermissionDenied,
+        error.FileBusy,
+        error.IsDir,
+        error.NotDir,
+        error.DirNotEmpty,
+        error.CrossDevice,
+        error.ReadOnlyFileSystem,
+        error.OperationUnsupported,
+        => if (try isTaken(io, new_dir, new)) error.PathAlreadyExists else err,
+        else => err,
+    };
+    if (how == .linked) try dropLinked(io, old_dir, old, new_dir, new, options.diagnostics);
+}
+
+/// How the file came to be under its new name: moved, or linked there with
+/// its old name still to remove.
+const Claimed = enum { renamed, linked };
+
+fn claim(io: Io, old_dir: Io.Dir, old: []const u8, new_dir: Io.Dir, new: []const u8, busy: Io.Duration) Io.Dir.RenamePreserveError!Claimed {
+    if (is_windows) return switch (try renameWindows(io, old_dir, old, new_dir, new, busy, false)) {
+        .renamed => .renamed,
+        .taken => error.PathAlreadyExists,
+    };
+    sys.renameNoReplace(io, old_dir.handle, old, new_dir.handle, new) catch |err| switch (err) {
+        error.AlreadyExists => return error.PathAlreadyExists,
+        error.Refused => {
+            sys.link(io, old_dir.handle, old, new_dir.handle, new) catch |link_err| return switch (link_err) {
+                error.AlreadyExists => error.PathAlreadyExists,
+                error.Refused => error.OperationUnsupported,
+                else => |e| e,
+            };
+            return .linked;
+        },
+        else => |e| return e,
+    };
+    return .renamed;
+}
+
+/// Removes `old` once its file is linked at `new`, or takes the link away
+/// again. A cancel waits for the task's next cancelation point: it must not
+/// leave the file under both names.
+fn dropLinked(io: Io, old_dir: Io.Dir, old: []const u8, new_dir: Io.Dir, new: []const u8, diagnostics: ?*Diagnostics) Io.Dir.RenameError!void {
+    sys.unlinkLeftover(io, old_dir.handle, old) catch |err| switch (err) {
+        // Gone by another's hand: the file is under its new name alone.
+        error.FileNotFound => {},
+        else => |e| {
+            sys.unlinkLeftover(io, new_dir.handle, new) catch |left| noteLeft(diagnostics, left);
+            return switch (e) {
+                error.FileSystem => error.HardwareFailure,
+                else => |x| x,
+            };
+        },
+    };
+}
+
+/// Whether something is at `name`, a link itself and not what it names.
+/// What cannot be asked is not known to be there.
+fn isTaken(io: Io, dir: Io.Dir, name: []const u8) Io.Cancelable!bool {
+    return try identify(io, dir, name, false) != null;
+}
+
+fn identify(io: Io, dir: Io.Dir, name: []const u8, follow: bool) Io.Cancelable!?sys.Id {
+    return sys.statIdPath(io, dir.handle, name, follow) catch |err| return switch (err) {
+        error.Canceled => error.Canceled,
+        else => null,
+    };
+}
+
+/// Whether `new` names the file `old` does and is not `old`'s own name
+/// spelled another way: Darwin and Windows take a rename of a name to itself
+/// for one already made, whatever they are told of replacing, and Windows
+/// may take one between two hard links of a file so.
+fn isSameFile(io: Io, old_dir: Io.Dir, old: []const u8, new_dir: Io.Dir, new: []const u8) Io.Cancelable!bool {
+    const from = old[0..paths.trimmedEnd(old)];
+    const to = new[0..paths.trimmedEnd(new)];
+    const from_start = paths.baseStart(from);
+    const to_start = paths.baseStart(to);
+    const same_base = std.mem.eql(u8, from[from_start..], to[to_start..]);
+    // Darwin refuses a second link of the file itself.
+    if (!is_windows and !same_base) return false;
+    if (!sameId(try identify(io, new_dir, new, false), try identify(io, old_dir, old, false))) return false;
+    if (same_base) return true;
+    const from_parent = if (from_start == 0) "." else paths.parentPath(from, from_start);
+    const to_parent = if (to_start == 0) "." else paths.parentPath(to, to_start);
+    if (!sameId(try identify(io, new_dir, to_parent, true), try identify(io, old_dir, from_parent, true))) return true;
+    return !std.os.windows.eqlIgnoreCaseWtf8(from[from_start..], to[to_start..]);
+}
+
+/// Whether both were found, and are one file.
+fn sameId(a: ?sys.Id, b: ?sys.Id) bool {
+    const x = a orelse return false;
+    const y = b orelse return false;
+    return x.volume == y.volume and x.file == y.file;
 }
 
 fn syncRenamed(io: Io, old_dir: Io.Dir, old: []const u8, new_dir: Io.Dir, new: []const u8, options: RenameOptions) SyncAfterError!Reached {
@@ -86,7 +221,12 @@ fn notDurable(diagnostics: ?*Diagnostics, cause: SyncAfterError) error{Published
     return error.PublishedNotDurable;
 }
 
-fn renameWindows(io: Io, old_dir: Io.Dir, old: []const u8, new_dir: Io.Dir, new: []const u8, busy: Io.Duration) Io.Dir.RenameError!void {
+const Renamed = enum { renamed, taken };
+
+/// Renames by a handle on `old`, retried while another process holds either
+/// name. `taken`: what is at `new` stays, whatever it is without `replace`,
+/// a directory with it.
+fn renameWindows(io: Io, old_dir: Io.Dir, old: []const u8, new_dir: Io.Dir, new: []const u8, busy: Io.Duration, replace: bool) Io.Dir.RenameError!Renamed {
     const handle = sys.openFileWindows(io, old_dir.handle, old, .rename) catch |err| return switch (err) {
         error.FileNotFound => error.FileNotFound,
         error.AccessDenied => error.AccessDenied,
@@ -107,11 +247,13 @@ fn renameWindows(io: Io, old_dir: Io.Dir, old: []const u8, new_dir: Io.Dir, new:
     defer sys.release(io, handle);
     var backoff: platform.Backoff = .start(io, busy);
     while (true) {
-        const outcome = try sys.renameByHandle(io, handle, old_dir.handle, old, new_dir.handle, new, true);
+        const outcome = try sys.renameByHandle(io, handle, old_dir.handle, old, new_dir.handle, new, replace);
         switch (outcome) {
-            .renamed => return,
-            .collision => return error.DirNotEmpty,
+            .renamed => return .renamed,
+            .collision => return .taken,
             .denied, .sharing => {
+                // Denied for what is there: no wait ends that.
+                if (!replace and try isTaken(io, new_dir, new)) return .taken;
                 if (try backoff.wait(io)) continue;
                 return if (outcome == .denied) error.AccessDenied else error.FileBusy;
             },
@@ -635,7 +777,5 @@ fn reachedBy(outcome: platform.DirOutcome) Reached {
 fn sameDirectory(io: Io, a: Io.Dir, b: Io.Dir) sys.StatIdError!bool {
     if (a.handle == b.handle) return true;
     if (!is_windows and (a.handle == sys.at_fdcwd or b.handle == sys.at_fdcwd)) return false;
-    const x = try sys.statId(io, a.handle);
-    const y = try sys.statId(io, b.handle);
-    return x.volume == y.volume and x.file == y.file;
+    return sameId(try sys.statId(io, a.handle), try sys.statId(io, b.handle));
 }

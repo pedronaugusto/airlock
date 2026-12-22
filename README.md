@@ -124,11 +124,20 @@ A failed sync poisons the pending and removes the temp at once; its contents
 are unknown. A rename that fails and leaves the temp intact can be retried
 without a second sync, and the temp keeps what that first sync reached. A directory sync
 that fails after the rename is `error.PublishedNotDurable`, with the cause
-kept; `rename` and `remove` say the same for a failure after the name changed,
-with the cause in `Diagnostics`. On Windows the rename is made through the
+kept; `rename`, `renamePreserve` and `remove` say the same for a failure after
+the name changed, with the cause in `Diagnostics`. On Windows the rename is made through the
 temp's own handle with POSIX semantics, retried with jittered backoff while a
 scanner holds the target, and a delete removes the name even while another
 process has the file open.
+
+`rename` replaces what is at the new name; `renamePreserve` renames only where
+nothing is. A file, a directory, a link to nothing or the file itself there is
+left as it is, and the call is `error.PathAlreadyExists` on every host. The
+check and the rename are one step of the system's; on a file system without it
+the file is linked at the new name, which never replaces, and its old name
+removed, so a crash between the two leaves it under both. Where there are no
+hard links either, or the source is a directory, that is
+`error.OperationUnsupported` with nothing changed.
 
 A `Pending` is used in order, and a call out of turn stops the program in every
 build rather than reach a closed descriptor: `file` and `writer` only while the
@@ -312,8 +321,8 @@ tests assert the exact calls each level makes on each platform, which fixes
 the barrier counts above. They fault each call with each class of error: a
 refusal, `EIO`, `ENOSPC`, `EINTR`, a cancel and, on Windows, a sharing
 violation and a pending delete. shakedown's `everyFault` runs every one of those
-at every step of a sync, a replace in each publish mode, a rename, a remove,
-a link swap, a `makePath` and a batch with a fence, and checks that the
+at every step of a sync, a replace in each publish mode, a rename, one that
+preserves, a remove, a link swap, a `makePath` and a batch with a fence, and checks that the
 destination is old or new and never torn, that no temp is left, that a failed
 sync is never followed by another sync of that file, that what was reported is
 no more than a crash model proves, and that no crash state shows a rename after

@@ -25,7 +25,7 @@ const is_darwin = os.isDarwin();
 const is_tested_os = is_linux or is_darwin or is_windows;
 
 /// The operation a fault case runs.
-pub const Kind = enum { replace, create_new, keep_existing, ordered, sync_file, sync_mapped, rename, remove, batch, batch_two_dirs, sym_link, make_path, copy, lock };
+pub const Kind = enum { replace, create_new, keep_existing, ordered, sync_file, sync_mapped, rename, rename_preserve, remove, batch, batch_two_dirs, sym_link, make_path, copy, lock };
 
 /// The error classes tried at each of airlock's calls: a refusal where the
 /// call has one, a failure, a full disk, an interruption, a cancel, and on
@@ -76,19 +76,23 @@ pub const Operation = struct {
         return switch (s.kind) {
             .batch => &.{ "a", "b", "c" },
             .batch_two_dirs => &.{ "a", "sub/b", "sub/c" },
-            .rename => &.{"b"},
+            .rename, .rename_preserve => &.{"b"},
             else => &.{"a"},
         };
+    }
+
+    fn existedBefore(s: *const Operation) bool {
+        return s.kind != .create_new and s.kind != .keep_existing and s.kind != .rename_preserve;
     }
 
     pub fn setUp(s: *Operation, fio: *shakedown.FaultIo) !void {
         s.scratch = .init();
         errdefer s.scratch.cleanup();
         try s.scratch.dir().createDirPath(testing.io, "sub");
-        if (s.kind != .create_new and s.kind != .keep_existing) {
+        if (s.existedBefore()) {
             for (s.dests()) |d| try s.scratch.write(d, "old");
         }
-        if (s.kind == .rename or s.kind == .copy) try s.scratch.write("src", "new");
+        if (s.kind == .rename or s.kind == .rename_preserve or s.kind == .copy) try s.scratch.write("src", "new");
         if (s.kind == .sym_link) {
             // "a" is a link to "old-target"; the run points it at
             // "new-target". Reading through it says which.
@@ -138,6 +142,7 @@ pub const Operation = struct {
                 s.reached = try airlock.syncMapped(io, &map, map.memory[0..3], .{});
             },
             .rename => s.reached = try airlock.rename(io, dir, "src", dir, "b", .{}),
+            .rename_preserve => s.reached = try airlock.renamePreserve(io, dir, "src", dir, "b", .{}),
             .remove => s.reached = try airlock.remove(io, dir, "a", .{}),
             .sym_link => s.reached = try airlock.symLink(io, dir, "new-target", "a", .{}),
             .make_path => s.reached = (try airlock.makePath(io, dir, "sub/x/y", .{})).reached,
@@ -195,7 +200,9 @@ pub const Operation = struct {
     fn checkFiles(s: *Operation, err: ?anyerror) !void {
         var buffer: [16]u8 = undefined;
         const published = err == null or err.? == error.PublishedNotDurable;
-        const initially: ?[]const u8 = if (s.kind == .create_new or s.kind == .keep_existing) null else "old";
+        const initially: ?[]const u8 = if (s.existedBefore()) "old" else null;
+        // The file is under one name, the old one until it is renamed.
+        if (s.kind == .rename_preserve) try testing.expectEqualDeep(if (published) null else @as(?[]const u8, "new"), s.scratch.read("src", &buffer));
         for (s.dests()) |d| {
             const got = s.scratch.read(d, &buffer);
             switch (s.kind) {
@@ -273,7 +280,7 @@ pub const Operation = struct {
     fn checkModel(s: *Operation, err: ?anyerror) !void {
         // A clone writes the copy's temp in one call the model does not
         // replay as a write: never torn is checked above, at every fault.
-        if (s.kind == .batch_two_dirs or s.kind == .rename or s.kind == .remove or s.kind == .sync_file or s.kind == .sync_mapped or s.kind == .make_path or s.kind == .copy) return;
+        if (s.kind == .batch_two_dirs or s.kind == .rename or s.kind == .rename_preserve or s.kind == .remove or s.kind == .sync_file or s.kind == .sync_mapped or s.kind == .make_path or s.kind == .copy) return;
         var m: model_mod.Model = .init(model_mod.native());
         // The batch's fence comes after its first two renames.
         if (s.kind == .batch) m.fenceAt(2);
@@ -344,6 +351,10 @@ test "every fault: syncMapped" {
 
 test "every fault: rename" {
     try everyFault(.rename);
+}
+
+test "every fault: a rename that preserves" {
+    try everyFault(.rename_preserve);
 }
 
 test "every fault: remove" {

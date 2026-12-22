@@ -185,6 +185,9 @@ refusal records, without fabricated latencies.
   POSIX semantics, read-only ignored), retried under contention with jittered backoff until a deadline (2 s by
   default). NTFS reports "the target is open" as `ACCESS_DENIED`, so a real denial costs the deadline too.
   Renaming by path, as std does, gives a scanner a window.
+- **A taken name is one error.** `renamePreserve` rests on each system's own rename that never replaces, and asks
+  what is at the new name only where a system answers for something else first (another volume, access, a
+  directory without hard links), or takes a name renamed to itself for done (Darwin and Windows).
 - **Every sync, rename, unlink, close and identity call goes through `src/sys.zig`.** std cannot carry the
   refusal codes: its POSIX sync treats `EINVAL`, `EBADF` and `EROFS` as bugs, and its Windows sync turns every
   unlisted status into `Unexpected`. std's `File.sync` and `createFileAtomic` are never used for durability, and
