@@ -849,7 +849,7 @@ fn Run(comptime fallback: Fallback) type {
         /// reopened for it.
         fn writeoutDir(r: *Self, handle: sys.Handle) Error!Reached {
             if (!is_windows) return platform.writeout(r.io, r.options.blocking, handle, null);
-            const flush = try platform.openDirFlush(r.io, handle, r.options.busy_deadline);
+            const flush = try platform.openDirFlush(r.io, handle, "", r.options.busy_deadline, .wait);
             defer sys.release(r.io, flush);
             return platform.writeout(r.io, r.options.blocking, flush, null);
         }
@@ -858,7 +858,7 @@ fn Run(comptime fallback: Fallback) type {
         /// `NtFlushBuffersFile` on a handle reopened for it.
         fn flushDir(r: *Self, handle: sys.Handle, barrier_ok: bool) Error!Reached {
             if (is_windows) {
-                const flush = try platform.openDirFlush(r.io, handle, r.options.busy_deadline);
+                const flush = try platform.openDirFlush(r.io, handle, "", r.options.busy_deadline, .wait);
                 defer sys.release(r.io, flush);
                 return platform.flushFull(r.io, r.options.blocking, flush, .sync_full, null);
             }

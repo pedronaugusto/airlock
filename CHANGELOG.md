@@ -10,7 +10,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- `MakePathOptions.sync_existing`: `makePath` syncs the names of the path's directories that were there already too. A process that died after creating a directory and before syncing its name leaves one a power cut can still take, with all that was made durable in it since. `Made.unsynced` counts the names in a directory this process may not open or sync, which are passed over. Off by default.
+- `MakePathOptions.sync_existing`: `makePath` syncs the names of the path's directories that were there already too. A process that died after creating a directory and before syncing its name leaves one a power cut can still take, with all that was made durable in it since. `Made.unsynced` counts the names in a directory this process may not open or sync, which are passed over without a wait; on Windows a directory another process holds is waited for first, up to 2 s. Off by default.
 
 ### Fixed
 

@@ -1679,6 +1679,16 @@ fn ntCreate(
 /// A directory opened relative to `root` (`sub_path` empty: `root` itself
 /// again), with the rights a flush and relative opens need.
 pub fn openDirWindows(io: Io, root: windows.HANDLE, sub_path: []const u8, flush_only: bool) OpenDirError!windows.HANDLE {
+    return openDirContended(io, root, sub_path, flush_only) catch |err| switch (err) {
+        error.Contended => error.AccessDenied,
+        else => |e| e,
+    };
+}
+
+/// `openDirWindows`, with what another process holds for now told from what
+/// this one may not open: a sharing violation and a name whose file awaits
+/// deletion are `Contended`.
+pub fn openDirContended(io: Io, root: windows.HANDLE, sub_path: []const u8, flush_only: bool) (OpenDirError || error{Contended})!windows.HANDLE {
     const access: windows.ACCESS_MASK = .{
         .STANDARD = .{ .SYNCHRONIZE = true },
         .SPECIFIC = .{ .FILE_DIRECTORY = .{
@@ -1698,8 +1708,11 @@ pub fn openDirWindows(io: Io, root: windows.HANDLE, sub_path: []const u8, flush_
         .code => |c| c,
         .route => |route| return (try dirOf(root).openDir(route.io, if (sub_path.len == 0) "." else sub_path, .{ .iterate = !flush_only })).handle,
     };
-    if (status != .SUCCESS) return openDirFailureNt(status);
-    return handle;
+    return switch (status) {
+        .SUCCESS => handle,
+        .SHARING_VIOLATION, .DELETE_PENDING => error.Contended,
+        else => openDirFailureNt(status),
+    };
 }
 
 fn openDirFailureNt(status: windows.NTSTATUS) OpenDirError {

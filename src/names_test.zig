@@ -253,12 +253,15 @@ test "makePath passes over a directory it may not open, and says so; a failed sy
     var s: harness.Scratch = .init();
     defer s.cleanup();
     try s.dir().createDirPath(testing.io, "a/b");
-    // The first open is the whole path, the second the directory b is in.
+    // Refused every time: the directory b is in, and on Windows, where it is
+    // opened again for the sync, the one a is in.
     const denied: seam.Code = if (is_windows) .ACCESS_DENIED else .ACCES;
-    const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{seam.fail(.open_dir, 2, denied)} });
-    defer h.destroy();
-    const made = try airlock.makePath(h.io(), s.dir(), "a/b", .{ .sync_existing = true });
-    try testing.expectEqual(airlock.Made{ .reached = .full, .created = 0, .unsynced = 1 }, made);
+    for (@as([]const []const u8, if (is_windows) &.{ "a", "" } else &.{"a"})) |name| {
+        const refused = try existingWith(&s, openOf(name, denied, 0));
+        try testing.expectEqual(airlock.Made{ .reached = .full, .created = 0, .unsynced = 1 }, try refused.made);
+        // Another user's directory is not waited for.
+        try testing.expectEqual(@as(u64, 0), refused.sleeps);
+    }
 
     const io_error: seam.Code = if (is_windows) .IO_DEVICE_ERROR else .IO;
     for (1..3) |at| {
@@ -266,6 +269,68 @@ test "makePath passes over a directory it may not open, and says so; a failed sy
         defer failing.destroy();
         try testing.expectError(error.InputOutput, airlock.makePath(failing.io(), s.dir(), "a/b", .{ .sync_existing = true }));
     }
+}
+
+test "Windows makePath waits for a directory another process holds, and syncs the name in it" {
+    if (!is_windows) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    try s.dir().createDirPath(testing.io, "a/b");
+    for ([_][]const u8{ "a", "" }) |name| for ([_]seam.Code{ .SHARING_VIOLATION, .DELETE_PENDING }) |held| {
+        const once = try existingWith(&s, openOf(name, held, 1));
+        try testing.expectEqual(airlock.Made{ .reached = .full, .created = 0 }, try once.made);
+        try testing.expectEqual(@as(u64, 1), once.sleeps);
+        // Held past the deadline, it is counted like one that refuses.
+        const always = try existingWith(&s, openOf(name, held, 0));
+        try testing.expectEqual(airlock.Made{ .reached = .full, .created = 0, .unsynced = 1 }, try always.made);
+        try testing.expect(always.sleeps >= 15);
+    };
+}
+
+test "Windows a rename waits for a directory that denies its sync once" {
+    if (!is_windows) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    try s.write("from", "x");
+    const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{openOf("", .ACCESS_DENIED, 1)}, .clock = true });
+    defer h.destroy();
+    var task: struct {
+        io: Io,
+        dir: Io.Dir,
+        result: anyerror!airlock.Reached = undefined,
+
+        pub fn run(t: *@This()) void {
+            t.result = airlock.rename(t.io, t.dir, "from", t.dir, "to", .{});
+        }
+    } = .{ .io = h.io(), .dir = s.dir() };
+    try h.drive(testing.io, &task);
+    try testing.expectEqual(airlock.Reached.full, try task.result);
+    try testing.expectEqual(@as(u64, 1), h.fio.count(.sleep));
+}
+
+/// Answers `times` opens of the directory at `name` with `code`, every one for 0.
+fn openOf(name: []const u8, code: seam.Code, times: u32) seam.Plan.Entry {
+    return .{ .at = .{ .nth = .{ .call = .open_dir, .n = 1, .path = .{ .exact = name } } }, .fault = .{ .code = code }, .times = times };
+}
+
+const Existing = struct { made: airlock.MakePathError!airlock.Made, sleeps: u64 };
+
+/// `makePath` over a/b, which is there, with one fault, on a clock that moves
+/// only when it sleeps.
+fn existingWith(s: *harness.Scratch, fault: seam.Plan.Entry) !Existing {
+    const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{fault}, .clock = true });
+    defer h.destroy();
+    var task: struct {
+        io: Io,
+        dir: Io.Dir,
+        made: airlock.MakePathError!airlock.Made = undefined,
+
+        pub fn run(t: *@This()) void {
+            t.made = airlock.makePath(t.io, t.dir, "a/b", .{ .sync_existing = true });
+        }
+    } = .{ .io = h.io(), .dir = s.dir() };
+    try h.drive(testing.io, &task);
+    return .{ .made = task.made, .sleeps = h.fio.count(.sleep) };
 }
 
 test "makePath with an absolute path syncs its names from the root down" {

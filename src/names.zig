@@ -153,8 +153,9 @@ pub const MakePathOptions = struct {
     /// other and that a power cut can still take, with all that was made
     /// durable in it since. For a program that can tell its directory may be
     /// such a one: it costs a directory sync for each name in the path. A
-    /// directory this process may not open or sync is passed over, and
-    /// `Made.unsynced` counts it. The names are the path's own: those that
+    /// directory this process may not open or sync is passed over, at once,
+    /// and `Made.unsynced` counts it; on Windows one another process holds is
+    /// waited for first, up to 2 s. The names are the path's own: those that
     /// lead to `dir`, or to what a link in the path points at, are not in it.
     sync_existing: bool = false,
     /// Filled in when the call returns `error.PublishedNotDurable`.
@@ -279,8 +280,15 @@ fn syncExisting(io: Io, dir: Io.Dir, path: []const u8, root: usize, blocking: ?*
     }
 }
 
-/// Syncs the directory at `path`, `dir` itself for an empty one.
+/// Syncs the directory at `path`, `dir` itself for an empty one. On Windows
+/// another process's hold on it is waited for, and a refusal is not: the
+/// directories above a user's own refuse this open every time.
 fn syncAt(io: Io, dir: Io.Dir, path: []const u8, blocking: ?*Blocking) platform.DirSyncError!Reached {
+    if (is_windows) {
+        const flush = try platform.openDirFlush(io, dir.handle, path, platform.default_busy_deadline, .answer);
+        defer sys.release(io, flush);
+        return reachedBy(try platform.flushDir(io, blocking, flush, null));
+    }
     if (path.len == 0) return syncOne(io, blocking, dir, platform.default_busy_deadline);
     var opened: Parent = .{ .owned = .init(.{ .handle = try sys.openDir(io, dir.handle, path) }) };
     defer opened.close(io);
@@ -617,7 +625,10 @@ pub fn pruneTemps(io: Io, dir: Io.Dir, prefix: []const u8, options: PruneOptions
 /// One directory's sync after a name changed in it: a refusal leaves the
 /// change `.ordered`.
 fn syncOne(io: Io, blocking: ?*Blocking, dir: Io.Dir, busy: Io.Duration) platform.DirSyncError!Reached {
-    const outcome = try platform.dirSync(io, blocking, dir.handle, busy, null);
+    return reachedBy(try platform.dirSync(io, blocking, dir.handle, busy, null));
+}
+
+fn reachedBy(outcome: platform.DirOutcome) Reached {
     return if (outcome.refused) .ordered else outcome.reached;
 }
 

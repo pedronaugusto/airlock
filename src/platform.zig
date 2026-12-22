@@ -251,7 +251,7 @@ pub fn syncDir(io: Io, dir: Io.Dir, options: SyncOptions) DirSyncError!Reached {
 /// The directory sync of `handle`, at `data` or `full` (they are one call).
 pub fn dirSync(io: Io, blocking: ?*Blocking, handle: sys.Handle, busy: Io.Duration, subject: ?[]const u8) DirSyncError!DirOutcome {
     if (is_windows) {
-        const flush = try openDirFlush(io, handle, busy);
+        const flush = try openDirFlush(io, handle, "", busy, .wait);
         defer sys.release(io, flush);
         return flushDir(io, blocking, flush, subject);
     }
@@ -292,14 +292,22 @@ fn reopened(io: Io, blocking: ?*Blocking, handle: sys.Handle, subject: ?[]const 
     return dirSync(io, blocking, fresh, default_busy_deadline, subject);
 }
 
-/// Windows: a handle on the directory `handle` with the rights a flush
-/// needs, retrying a sharing violation until `busy` runs out. Opened
-/// before a rename, so a refusal is known before anything is published.
-pub fn openDirFlush(io: Io, handle: sys.Handle, busy: Io.Duration) sys.OpenDirError!sys.Handle {
+/// What `openDirFlush` does with access denied: `wait` retries it as it does
+/// contention, for a directory the caller is to change, whose refusal is
+/// unlikely to be the last word; `answer` returns it at once, for one that
+/// may be another user's.
+pub const Denied = enum { wait, answer };
+
+/// Windows: a handle on the directory at `sub_path` in `handle` (`handle`
+/// itself for an empty one) with the rights a flush needs, retrying
+/// contention until `busy` runs out. Opened before a rename, so a refusal is
+/// known before anything is published.
+pub fn openDirFlush(io: Io, handle: sys.Handle, sub_path: []const u8, busy: Io.Duration, denied: Denied) sys.OpenDirError!sys.Handle {
     var backoff: Backoff = .start(io, busy);
     while (true) {
-        return sys.openDirWindows(io, handle, "", true) catch |err| switch (err) {
-            error.AccessDenied => if (try backoff.wait(io)) continue else return error.AccessDenied,
+        return sys.openDirContended(io, handle, sub_path, true) catch |err| switch (err) {
+            error.Contended => if (try backoff.wait(io)) continue else return error.AccessDenied,
+            error.AccessDenied => if (denied == .wait and try backoff.wait(io)) continue else return error.AccessDenied,
             else => |e| return e,
         };
     }

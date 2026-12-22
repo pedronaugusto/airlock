@@ -670,7 +670,7 @@ fn publishSynced(p: *Staged, comptime fallback: Fallback, io: Io, options: Commi
     defer if (flush) |h| sys.release(io, h);
     var dir_refused = false;
     if (is_windows and @backingInt(options.level) >= @backingInt(Level.data)) {
-        flush = platform.openDirFlush(io, p.parent.dir().handle, options.busy_deadline) catch |err| switch (err) {
+        flush = platform.openDirFlush(io, p.parent.dir().handle, "", options.busy_deadline, .wait) catch |err| switch (err) {
             error.NoDevice => blk: {
                 if (fallback == .refuse) return error.LevelUnavailable;
                 dir_refused = true;
