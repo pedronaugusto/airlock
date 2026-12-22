@@ -35,7 +35,8 @@ pub const RenameOptions = struct {
     /// Windows: how long to retry a rename a scanner or indexer is
     /// blocking. 0 = once.
     busy_deadline: Io.Duration = platform.default_busy_deadline,
-    /// Filled in when the call returns `error.PublishedNotDurable`.
+    /// Filled in when the call returns `error.PublishedNotDurable`, and when
+    /// `renamePreserve` cannot take away a link it made and gave up.
     diagnostics: ?*Diagnostics = null,
 };
 
