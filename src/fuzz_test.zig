@@ -337,22 +337,35 @@ fn fuzzWindowsEscapes(_: void, c: *Case) !void {
     var buffer: [128]u8 = undefined;
     var path: std.ArrayList(u8) = .initBuffer(&buffer);
     var expected: ?paths.Escape = null;
+    // Where the first component that escapes is.
+    var first: struct { start: usize, end: usize } = .{ .start = 0, .end = 0 };
     var named = false;
     const count = gen.intRange(c.source, usize, 0, 8);
     for (0..count) |i| {
         if (i != 0) path.appendAssumeCapacity(gen.oneOf(c.source, u8, "/\\"));
         const part = gen.oneOf(c.source, Part, &parts);
+        const start = path.items.len;
         path.appendSliceAssumeCapacity(part.name);
-        if (expected == null) expected = part.why;
+        if (expected == null and part.why != null) {
+            expected = part.why;
+            first = .{ .start = start, .end = path.items.len };
+        }
         if (part.name.len != 0 and !std.mem.eql(u8, part.name, ".")) named = true;
     }
-    if (path.items.len != 0 and (path.items[0] == '/' or path.items[0] == '\\')) expected = .absolute;
-    if (expected == null and !named) expected = .empty;
+    if (path.items.len != 0 and (path.items[0] == '/' or path.items[0] == '\\')) {
+        expected = .absolute;
+        first = .{ .start = 0, .end = 1 };
+    }
+    if (expected == null and !named) {
+        expected = .empty;
+        first = .{ .start = 0, .end = path.items.len };
+    }
     const found = paths.windowsEscapes(path.items) orelse {
         try testing.expectEqual(null, expected);
         try testing.expectEqual(null, paths.escapes(path.items));
         return;
     };
     try testing.expectEqual(expected, found.why);
-    try testing.expect(found.start <= found.end and found.end <= path.items.len);
+    try testing.expectEqual(first.start, found.start);
+    try testing.expectEqual(first.end, found.end);
 }
