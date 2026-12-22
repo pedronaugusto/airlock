@@ -7,6 +7,7 @@ const airlock = @import("airlock.zig");
 const harness = @import("testing/harness.zig");
 const seam = @import("airlock.testing");
 const Seam = seam.Seam;
+const shakedown = @import("shakedown");
 const expectCalls = harness.expectCalls;
 
 const os = builtin.target.os.tag;
@@ -213,6 +214,99 @@ test "makePath creates each missing directory and syncs the one it went into" {
     // A file in the way.
     try s.write("objects/file", "x");
     try testing.expectError(error.NotDir, airlock.makePath(io, s.dir(), "objects/file/x", .{}));
+}
+
+test "makePath syncs the names that were there already when asked to" {
+    if (!is_tested_os) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    try s.dir().createDirPath(testing.io, "objects/ab");
+    const h = try Seam.create(testing.allocator, testing.io, .{});
+    defer h.destroy();
+    const io = h.io();
+    // The root and objects/ for the names there, objects/ab for the new one.
+    const one = try airlock.makePath(io, s.dir(), "objects/./ab//cd", .{ .sync_existing = true });
+    try testing.expectEqual(airlock.Made{ .reached = .full, .created = 1 }, one);
+    try testing.expectEqual(@as(u32, 3), h.count(.sync_dir));
+
+    // Nothing missing: three names, each synced once.
+    h.reset();
+    const none = try airlock.makePath(io, s.dir(), "objects/ab/cd/", .{ .sync_existing = true });
+    try testing.expectEqual(airlock.Made{ .reached = .full, .created = 0 }, none);
+    try testing.expectEqual(@as(u32, 3), h.count(.sync_dir));
+
+    // `..` is no name: objects, ab, and cd in the directory `..` led to.
+    try s.dir().createDirPath(testing.io, "objects/cd");
+    h.reset();
+    _ = try airlock.makePath(io, s.dir(), "objects/ab/../cd", .{ .sync_existing = true });
+    try testing.expectEqual(@as(u32, 3), h.count(.sync_dir));
+
+    // A level that syncs nothing syncs none of them.
+    h.reset();
+    const ordered = try airlock.makePath(io, s.dir(), "objects/ab", .{ .sync_existing = true, .sync = .{ .level = .ordered } });
+    try testing.expectEqual(airlock.Made{ .reached = .none, .created = 0 }, ordered);
+    try testing.expectEqual(@as(u32, 0), h.count(.sync_dir));
+}
+
+test "makePath passes over a directory it may not open, and says so; a failed sync is an error" {
+    if (!is_tested_os) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    try s.dir().createDirPath(testing.io, "a/b");
+    // The first open is the whole path, the second the directory b is in.
+    const denied: seam.Code = if (is_windows) .ACCESS_DENIED else .ACCES;
+    const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{seam.fail(.open_dir, 2, denied)} });
+    defer h.destroy();
+    const made = try airlock.makePath(h.io(), s.dir(), "a/b", .{ .sync_existing = true });
+    try testing.expectEqual(airlock.Made{ .reached = .full, .created = 0, .unsynced = 1 }, made);
+
+    const io_error: seam.Code = if (is_windows) .IO_DEVICE_ERROR else .IO;
+    for (1..3) |at| {
+        const failing = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{seam.fail(.sync_dir, @intCast(at), io_error)} });
+        defer failing.destroy();
+        try testing.expectError(error.InputOutput, airlock.makePath(failing.io(), s.dir(), "a/b", .{ .sync_existing = true }));
+    }
+}
+
+test "makePath with an absolute path syncs its names from the root down" {
+    if (!is_tested_os) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    var buffer: [Io.Dir.max_path_bytes]u8 = undefined;
+    const base = buffer[0..try s.dir().realPath(testing.io, &buffer)];
+    const path = try std.Io.Dir.path.join(testing.allocator, &.{ base, "a", "b" });
+    defer testing.allocator.free(path);
+    // The system's own directories are on the way: some of them are read-only
+    // or not this user's, and the path is made all the same.
+    const made = try airlock.makePath(testing.io, .cwd(), path, .{ .sync_existing = true });
+    try testing.expectEqual(@as(u32, 2), made.created);
+    (try s.dir().openDir(testing.io, "a/b", .{})).close(testing.io);
+}
+
+test "makePath makes a missing directory of the root in the root" {
+    // The simulator's root has no drive.
+    if (is_windows or !is_tested_os) return error.SkipZigTest;
+    const sim = try shakedown.Sim.init(testing.allocator, .{ .fs = .{}, .watchdog = null });
+    defer sim.deinit();
+    try sim.fs().mkdir("sub");
+    const outcome = sim.run(struct {
+        fn run(io: Io, gpa: std.mem.Allocator) !void {
+            const h = try Seam.create(gpa, io, .{ .trace = .off });
+            defer h.destroy();
+            var sub = try Io.Dir.cwd().openDir(h.io(), "sub", .{});
+            defer sub.close(h.io());
+            try testing.expectEqual(@as(u32, 1), (try airlock.makePath(h.io(), sub, "/data", .{})).created);
+            (try Io.Dir.cwd().openDir(h.io(), "/data", .{})).close(h.io());
+            try testing.expectError(error.FileNotFound, sub.openDir(h.io(), "data", .{}));
+            // The root alone is there, and has no name to make or to sync.
+            try testing.expectEqual(airlock.Made{ .reached = .none, .created = 0 }, try airlock.makePath(h.io(), sub, "/", .{ .sync_existing = true }));
+        }
+    }.run, .{ sim.io(), testing.allocator });
+    switch (outcome) {
+        .finished => {},
+        .failed => |err| return err,
+        else => return error.TestUnexpectedResult,
+    }
 }
 
 test "makePath starts again when a directory vanishes under it" {

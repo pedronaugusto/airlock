@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `MakePathOptions.sync_existing`: `makePath` syncs the names of the path's directories that were there already too. A process that died after creating a directory and before syncing its name leaves one a power cut can still take, with all that was made durable in it since. `Made.unsynced` counts the names in a directory this process may not open or sync, which are passed over. Off by default.
+
+### Fixed
+
+- `makePath` with an absolute path whose first directory is missing (`/data`) creates it in the root. It was created, with the rest of the path under it, in the directory passed as `dir`: with `cwd()`, `/data/a` became `data/a` in the directory the process was running in, and the call returned as if it had made `/data/a`. A program that made such a path may have left one there.
+
 ## [0.8.2] - 2026-12-20
 
 ### Changed

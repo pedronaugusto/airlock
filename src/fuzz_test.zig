@@ -73,6 +73,10 @@ fn fuzzBase(_: void, c: *Case) !void {
     try testing.expect(end <= path.len);
     try testing.expect(end == 0 or !paths.isSeparator(path[end - 1]));
     for (path[end..]) |ch| try testing.expect(paths.isSeparator(ch));
+    const root = paths.rootEnd(path);
+    try testing.expect(root <= path.len);
+    if (path.len != 0 and paths.isSeparator(path[0])) try testing.expect(root != 0);
+    if (builtin.target.os.tag != .windows) try testing.expectEqual(@intFromBool(path.len != 0 and path[0] == '/'), root);
 }
 
 test "the walk back from a component ends at the one before it" {

@@ -147,6 +147,16 @@ fn syncParentOf(io: Io, dir: Io.Dir, sub_path: []const u8, options: RenameOption
 
 pub const MakePathOptions = struct {
     sync: SyncOptions = .{},
+    /// Sync the names of the path's directories that were there already too,
+    /// each in the directory it is in. A process that died after creating a
+    /// directory and before syncing its name leaves one that looks like any
+    /// other and that a power cut can still take, with all that was made
+    /// durable in it since. For a program that can tell its directory may be
+    /// such a one: it costs a directory sync for each name in the path. A
+    /// directory this process may not open or sync is passed over, and
+    /// `Made.unsynced` counts it. The names are the path's own: those that
+    /// lead to `dir`, or to what a link in the path points at, are not in it.
+    sync_existing: bool = false,
     /// Filled in when the call returns `error.PublishedNotDurable`.
     diagnostics: ?*Diagnostics = null,
 };
@@ -160,7 +170,14 @@ pub const MakePathError = sys.MakeDirError || sys.OpenDirError || platform.DirSy
 /// What `makePath` did: how many directories it created, and what the
 /// syncs of their parents reached. `.none` when it synced nothing: nothing
 /// airlock did made the existing directories durable.
-pub const Made = struct { reached: Reached, created: u32 };
+pub const Made = struct {
+    reached: Reached,
+    created: u32,
+    /// With `MakePathOptions.sync_existing`: how many names that were there
+    /// already are in a directory this process may not open or sync.
+    /// `reached` says nothing of them.
+    unsynced: u32 = 0,
+};
 
 /// How many times `makePath` starts again when a directory it was about to
 /// create into vanished (a concurrent prune).
@@ -171,7 +188,9 @@ const max_vanished = 8;
 /// into the deepest one later is not lost with a parent nobody synced (the
 /// mkdir case of Pillai et al., OSDI '14). A directory another process
 /// creates first is taken as it is, and its parent is synced all the same.
-/// When a parent vanishes under it, it starts again, a few times.
+/// When a parent vanishes under it, it starts again, a few times. A
+/// directory that was there already is taken for durable, unless
+/// `options.sync_existing` says to sync its name too.
 pub fn makePath(io: Io, dir: Io.Dir, sub_path: []const u8, options: MakePathOptions) MakePathError!Made {
     var made: Made = .{ .reached = .full, .created = 0 };
     var synced = false;
@@ -191,17 +210,29 @@ pub fn makePath(io: Io, dir: Io.Dir, sub_path: []const u8, options: MakePathOpti
 /// exists, then each missing one under it. `FileNotFound` means a
 /// directory vanished on the way, and the caller starts again.
 fn makeMissing(io: Io, dir: Io.Dir, sub_path: []const u8, options: MakePathOptions, made: *Made, synced: *bool) MakePathError!void {
-    const end = paths.trimmedEnd(sub_path);
-    // The deepest prefix that exists, from the whole path back.
+    const root = paths.rootEnd(sub_path);
+    const end = @max(root, paths.trimmedEnd(sub_path));
+    // The deepest prefix that exists, from the whole path back to its root:
+    // an absolute path's names are never `dir`'s.
     var start = end;
     const deepest: ?sys.Handle = while (start > 0) {
         if (sys.openDir(io, dir.handle, sub_path[0..start])) |handle| break handle else |err| switch (err) {
-            error.FileNotFound => start = paths.previousSeparator(sub_path, start),
+            error.FileNotFound => {
+                if (start == root) return error.FileNotFound;
+                start = @max(root, paths.previousSeparator(sub_path, start));
+            },
             else => |e| return e,
         }
     } else null;
     var parent: Parent = if (deepest) |handle| .{ .owned = .init(.{ .handle = handle }) } else .{ .lent = .of(dir) };
     defer parent.close(io);
+    if (options.sync_existing and @backingInt(options.sync.level) >= @backingInt(Level.data)) {
+        made.unsynced = 0;
+        syncExisting(io, dir, sub_path[0..start], root, options.sync.blocking, made, synced) catch |err| {
+            if (err == error.FileNotFound or made.created == 0) return err;
+            return notDurable(options.diagnostics, err);
+        };
+    }
     var components: paths.Components = .{ .path = sub_path, .at = start, .end = end };
     while (components.next()) |name| {
         const created = if (sys.makeDir(io, parent.dir().handle, name)) true else |err| switch (err) {
@@ -223,6 +254,37 @@ fn makeMissing(io: Io, dir: Io.Dir, sub_path: []const u8, options: MakePathOptio
         parent.close(io);
         parent = .{ .owned = .init(.{ .handle = child }) };
     }
+}
+
+/// Syncs the name of each directory of `path`, all of them there, from the
+/// first one down. The directory a name is in is opened by the path that
+/// leads to it, so `..` and a link lead where the system takes them, and one
+/// that may be entered and not read hides only the names in it.
+fn syncExisting(io: Io, dir: Io.Dir, path: []const u8, root: usize, blocking: ?*Blocking, made: *Made, synced: *bool) platform.DirSyncError!void {
+    var components: paths.Components = .{ .path = path, .at = root, .end = path.len };
+    while (components.next()) |name| {
+        // Not a name in a directory: the way back out of one.
+        if (std.mem.eql(u8, name, "..")) continue;
+        const before = path[0 .. components.at - name.len];
+        const reached = syncAt(io, dir, before[0..@max(root, paths.trimmedEnd(before))], blocking) catch |err| switch (err) {
+            // Its owner's to sync, not this process's.
+            error.AccessDenied, error.PermissionDenied => {
+                made.unsynced += 1;
+                continue;
+            },
+            else => |e| return e,
+        };
+        made.reached = Reached.min(made.reached, reached);
+        synced.* = true;
+    }
+}
+
+/// Syncs the directory at `path`, `dir` itself for an empty one.
+fn syncAt(io: Io, dir: Io.Dir, path: []const u8, blocking: ?*Blocking) platform.DirSyncError!Reached {
+    if (path.len == 0) return syncOne(io, blocking, dir, platform.default_busy_deadline);
+    var opened: Parent = .{ .owned = .init(.{ .handle = try sys.openDir(io, dir.handle, path) }) };
+    defer opened.close(io);
+    return syncOne(io, blocking, opened.dir(), platform.default_busy_deadline);
 }
 
 // ---------------------------------------------------------------------

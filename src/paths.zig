@@ -37,6 +37,13 @@ pub fn previousSeparator(path: []const u8, end: usize) usize {
     return i;
 }
 
+/// Where `path`'s root ends, 0 for a relative one: "/", and on Windows a
+/// drive (`C:\`, or `C:` for a path relative to that drive's directory) or a
+/// share too.
+pub fn rootEnd(path: []const u8) usize {
+    return std.Io.Dir.path.componentIterator(path).root_len;
+}
+
 /// `path`'s length without its trailing separators.
 pub fn trimmedEnd(path: []const u8) usize {
     var end = path.len;

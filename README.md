@@ -140,7 +140,9 @@ another file.
 `makePath` creates the missing directories of a path and syncs the directory
 each new one went into, so a file published into the deepest one is not lost
 with a parent nobody synced; when a directory vanishes under it (a concurrent
-prune), it starts again. `symLink` points a name at a target in one rename: a
+prune), it starts again. A directory that is there already is taken for durable;
+one a process created and died before syncing is not, and `sync_existing` syncs
+the names that were there too. `symLink` points a name at a target in one rename: a
 temp link next to it, made durable before it replaces the name. `pruneTemps`
 removes the random temps a crash or a kill left, by prefix and age, and nothing
 else: only names a random temp can have, last modified long enough ago that no

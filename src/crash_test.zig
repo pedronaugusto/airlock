@@ -22,7 +22,7 @@ const os = builtin.target.os.tag;
 const is_tested_os = os == .linux or os.isDarwin() or os == .windows;
 
 /// The operation a crash case runs.
-pub const Kind = enum { replace, create_new, keep_existing, ordered, sync_file, rename, remove, batch, batch_two_dirs, copy_batch, sym_link, make_path, copy, clone, lock };
+pub const Kind = enum { replace, create_new, keep_existing, ordered, sync_file, rename, remove, batch, batch_two_dirs, copy_batch, sym_link, make_path, make_path_again, copy, clone, lock };
 
 /// The simulated disk's names, as this platform's file systems compare them.
 const names: @FieldType(shakedown.Sim.Fs.Options, "names") = if (os.isDarwin()) .darwin else if (os == .windows) .windows else .posix;
@@ -109,6 +109,15 @@ pub const Operation = struct {
             .remove => s.reached = try airlock.remove(io, dir, "a", .{}),
             .sym_link => s.reached = try airlock.symLink(io, dir, "new-target", "a", .{}),
             .make_path => s.reached = (try airlock.makePath(io, dir, "sub/x/y", .{})).reached,
+            .make_path_again => {
+                // A process that stopped at the sync the plan fails: the
+                // directories it made are there, the last one's name in
+                // memory only.
+                try testing.expectError(error.PublishedNotDurable, airlock.makePath(io, dir, "x/y/z", .{}));
+                s.h.?.setPlan(&.{});
+                s.reached = (try airlock.makePath(io, dir, "x/y/z", .{ .sync_existing = true })).reached;
+                try testing.expect(s.reached.atLeast(.data));
+            },
             .batch, .batch_two_dirs, .copy_batch => try s.runBatch(io),
             // A clone where the disk makes one, else the copy it falls to.
             .copy, .clone => {
@@ -183,6 +192,7 @@ pub const Operation = struct {
             .sync_file => if (durable) try expectContents(io, "a", "new"),
             .remove => if (durable) try testing.expectError(error.FileNotFound, cwd.statFile(io, "a", .{})),
             .make_path => if (durable) (try cwd.openDir(io, "sub/x/y", .{})).close(io),
+            .make_path_again => if (durable) (try cwd.openDir(io, "x/y/z", .{})).close(io),
             else => {
                 var news: [3]bool = @splat(false);
                 for (s.dests(), 0..) |d, i| {
@@ -242,12 +252,22 @@ fn expectContents(io: Io, name: []const u8, expected: []const u8) !void {
 
 fn everyCrash(ctx: *Operation) !void {
     if (!is_tested_os) return error.SkipZigTest;
+    const steps = (try sweep(ctx, .{})).steps;
+    // The point after the return again, alone. A sweep recovers a state once,
+    // where it first meets it, and there the run had promised nothing yet:
+    // what is a broken promise only once the call has returned is judged here.
+    _ = try sweep(ctx, .{ .index = @intCast(steps), .count = @intCast(steps + 1) });
+    try testing.expect(ctx.returned);
+}
+
+fn sweep(ctx: *Operation, shard: shakedown.EveryCrashOptions.Shard) !shakedown.EveryFaultReport {
     var report: shakedown.EveryFaultReport = .{};
     defer report.deinit();
     const result = shakedown.everyCrash(testing.allocator, ctx, .{
         .sim = .{ .fs = .{ .names = names }, .watchdog = null },
         .max_states = ctx.max_states,
         .diagnostics = &report,
+        .shard = shard,
     });
     const done = result catch |err| {
         if (report.failure) |f| {
@@ -257,6 +277,7 @@ fn everyCrash(ctx: *Operation) !void {
     };
     // Every state of every point was tried.
     try testing.expectEqual(@as(u64, 0), done.bounded);
+    return done;
 }
 
 fn crashes(kind: Kind) !void {
@@ -323,6 +344,15 @@ test "every crash: a lock committed" {
 
 test "every crash: makePath" {
     try crashes(.make_path);
+}
+
+test "every crash: makePath over what a process that died before a sync had made" {
+    const io_error: seam.Code = if (os == .windows) .IO_DEVICE_ERROR else .IO;
+    for (1..4) |stopped_at| {
+        const plan = [_]seam.Plan.Entry{seam.fail(.sync_dir, @intCast(stopped_at), io_error)};
+        var ctx: Operation = .{ .kind = .make_path_again, .plan = &plan };
+        try everyCrash(&ctx);
+    }
 }
 
 test "every crash: Darwin with barrier off, a full flush on the file and the directory" {
