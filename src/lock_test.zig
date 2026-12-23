@@ -5,6 +5,7 @@ const testing = std.testing;
 const Io = std.Io;
 const airlock = @import("airlock.zig");
 const sys = @import("sys.zig");
+const seam = @import("airlock.testing");
 
 fn contents(io: Io, dir: Io.Dir, path: []const u8, buffer: []u8) ?[]const u8 {
     return dir.readFile(io, path, buffer) catch null;
@@ -99,6 +100,19 @@ test "the holder file is git's, and a lock git holds names its holder" {
     try testing.expectEqual(null, (try airlock.lockHolder(io, tmp.dir, "HEAD")).?.pid);
     try tmp.dir.deleteFile(io, "HEAD~pid.lock");
     try testing.expectEqual(null, (try airlock.lockHolder(io, tmp.dir, "HEAD")).?.pid);
+}
+
+test "a cancel while the holder file is read is told to the task" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "HEAD.lock", .data = "" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "HEAD~pid.lock", .data = "pid 12345\n" });
+    const h = try seam.Seam.create(testing.allocator, io, .{});
+    defer h.destroy();
+    try h.fio.setPlan(&.{.{ .at = .{ .nth = .{ .call = .dirOpenFile, .n = 1 } }, .fault = .{ .fail = error.Canceled } }});
+    try testing.expectError(error.Canceled, airlock.lockHolder(h.io(), tmp.dir, "HEAD"));
+    try testing.expectEqual(12345, (try airlock.lockHolder(h.io(), tmp.dir, "HEAD")).?.pid.?);
 }
 
 test "a holder file that cannot be written or removed leaves the lock taken, as git's, and says so" {

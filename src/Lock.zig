@@ -275,7 +275,11 @@ pub fn heldBy(io: Io, dir: Io.Dir, path: []const u8) (Io.Dir.AccessError || erro
     const pid_name = std.mem.print(&pid_buffer, "{s}~pid.lock", .{path}) catch return error.NameTooLong;
     // One byte past git's longest, so a longer file is seen as one and names none.
     var contents: [pid.max_len + 1]u8 = undefined;
-    const text = dir.readFile(io, pid_name, &contents) catch return .{ .pid = null };
+    const text = dir.readFile(io, pid_name, &contents) catch |err| switch (err) {
+        error.Canceled => return error.Canceled,
+        // Missing or unreadable: the lock is held all the same.
+        else => return .{ .pid = null },
+    };
     const read = aegis.input.Untrusted([]const u8).init(text).parse({}, pid.parse) catch return .{ .pid = null };
     return .{ .pid = read.pid };
 }
