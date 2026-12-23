@@ -728,9 +728,9 @@ fn unlinkatRaw(dir: posix.fd_t, path: [*:0]const u8) if (is_linux) usize else c_
     return std.c.unlinkat(dir, path, 0);
 }
 
-/// `unlinkat` of a file.
+/// `unlinkat` of a file or a link; a directory stays.
 pub fn unlink(io: Io, dir: Handle, name: []const u8) UnlinkError!void {
-    if (is_windows) return unlinkWindows(io, dir, name);
+    if (is_windows) return unlinkWindows(io, dir, name, .file);
     const path = try posixPath(name);
     const e = switch (try retrying(io, .unlink, name, unlinkatRaw, .{ dir, &path })) {
         .code => |c| c,
@@ -1771,10 +1771,7 @@ fn openDirNoFollowWindows(io: Io, root: windows.HANDLE, name: []const u8) OpenDi
         else => |s| return if (isDeviceFailureNt(s)) error.InputOutput else windows.unexpectedStatus(s),
     }
     const reparse_point: windows.DWORD = 0x400; // FILE_ATTRIBUTE_REPARSE_POINT
-    const raw: u32 = @bitCast(tag.ReparseTag);
-    const is_link = tag.FileAttributes & reparse_point != 0 and
-        (raw == @as(u32, @bitCast(windows.IO_REPARSE_TAG.SYMLINK)) or raw == @as(u32, @bitCast(windows.IO_REPARSE_TAG.MOUNT_POINT)));
-    if (is_link) return error.IsLink;
+    if (tag.FileAttributes & reparse_point != 0 and isLinkTag(@bitCast(tag.ReparseTag))) return error.IsLink;
     return handle;
 }
 
@@ -2278,7 +2275,19 @@ pub fn dispose(io: Io, handle: windows.HANDLE, dir: windows.HANDLE, name: []cons
     };
 }
 
-fn unlinkWindows(io: Io, root: windows.HANDLE, name: []const u8) UnlinkError!void {
+/// What a Windows removal takes: `file` a file or a link, `any` an empty
+/// directory too, which a disposition by handle removes as it does a file.
+const Removes = enum { file, any };
+
+/// `unlinkLeftover` of a link that could not be made: std makes its name
+/// first, an empty directory for a directory link.
+pub fn unlinkUnmadeLinkWindows(io: Io, root: windows.HANDLE, name: []const u8) LeftoverError!void {
+    const protection = io.swapCancelProtection(.blocked);
+    defer _ = io.swapCancelProtection(protection);
+    return unlinkWindows(io, root, name, .any) catch |err| leftover(err);
+}
+
+fn unlinkWindows(io: Io, root: windows.HANDLE, name: []const u8, removes: Removes) UnlinkError!void {
     const handle = openFileWindows(io, root, name, .delete) catch |err| return switch (err) {
         error.FileNotFound => error.FileNotFound,
         error.AccessDenied => error.AccessDenied,
@@ -2295,7 +2304,34 @@ fn unlinkWindows(io: Io, root: windows.HANDLE, name: []const u8) UnlinkError!voi
         else => error.Unexpected,
     };
     defer release(io, handle);
+    // A route deletes by name, which takes no directory.
+    if (removes == .file and !isRouted(io) and try isDirectoryNt(handle)) return error.IsDir;
     return dispose(io, handle, root, name);
+}
+
+/// Whether the calls made with `io` go through a route, whose handles are
+/// not the system's.
+fn isRouted(io: Io) bool {
+    const hook = seam.hookOf(io) orelse return false;
+    return hook.route != null;
+}
+
+/// Whether `handle`, opened on the name itself, is on a directory, and not
+/// on a link to one.
+fn isDirectoryNt(handle: windows.HANDLE) Io.UnexpectedError!bool {
+    const info = basicInformation(handle) orelse return error.Unexpected;
+    if (!info.FileAttributes.DIRECTORY) return false;
+    if (!info.FileAttributes.REPARSE_POINT) return true;
+    var tag: windows.FILE.ATTRIBUTE_TAG_INFO = std.mem.zeroes(windows.FILE.ATTRIBUTE_TAG_INFO);
+    if (ntQueryInfo(handle, std.mem.asBytes(&tag), .AttributeTag) != .SUCCESS) return error.Unexpected;
+    return !isLinkTag(@bitCast(tag.ReparseTag));
+}
+
+/// Whether a reparse point's tag is a symbolic link's or a junction's, the
+/// two that name another path; any other reparse point (a cloud placeholder,
+/// a deduplicated file) is the file or directory its attributes say.
+fn isLinkTag(tag: u32) bool {
+    return tag == @as(u32, @bitCast(windows.IO_REPARSE_TAG.SYMLINK)) or tag == @as(u32, @bitCast(windows.IO_REPARSE_TAG.MOUNT_POINT));
 }
 
 /// `FILE_ID_INFORMATION`: the volume's 64-bit serial number and the file's
@@ -2427,12 +2463,8 @@ fn statPathWindows(io: Io, root: windows.HANDLE, sub_path: []const u8, follow: b
         .SUCCESS, .BUFFER_OVERFLOW => {},
         else => |s| return statFailureNt(s),
     }
-    // A link is a symbolic link's tag or a junction's, the two that name
-    // another path; any other reparse point (a cloud placeholder, a
-    // deduplicated file) is the file or directory its attributes say.
-    const is_link = tag == @as(u32, @bitCast(windows.IO_REPARSE_TAG.SYMLINK)) or tag == @as(u32, @bitCast(windows.IO_REPARSE_TAG.MOUNT_POINT));
     return .{
-        .kind = if (is_link) .sym_link else if (attributes.DIRECTORY) .directory else .file,
+        .kind = if (isLinkTag(tag)) .sym_link else if (attributes.DIRECTORY) .directory else .file,
         .size = @bitCast(info.StandardInformation.EndOfFile),
         .mode = 0,
         .permissions = @fromBackingInt(@as(u32, @bitCast(attributes))),

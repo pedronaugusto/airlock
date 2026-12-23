@@ -287,7 +287,8 @@ pub const RemoveError = sys.UnlinkError || error{
     PublishedNotDurable,
 };
 
-/// Removes a file and syncs the directory that held it. On Windows the
+/// Removes a file, or a link itself, and syncs the directory that held it;
+/// a directory is an error and stays, an empty one too. On Windows the
 /// delete has POSIX semantics: the name goes at once, even while another
 /// process holds the file open. Any error after the removal is
 /// `error.PublishedNotDurable`.
@@ -681,7 +682,7 @@ fn linkAs(comptime fallback: Fallback, io: Io, dir: Io.Dir, target: []const u8, 
             else => |e| {
                 // On Windows std makes the name a file or a directory, then
                 // that a link: one refused in between is still there.
-                if (is_windows) sys.unlinkLeftover(io, parent.dir().handle, candidate.constItems()) catch |left| {
+                if (is_windows) sys.unlinkUnmadeLinkWindows(io, parent.dir().handle, candidate.constItems()) catch |left| {
                     if (left != error.FileNotFound) noteLeft(options.diagnostics, left);
                 };
                 return e;

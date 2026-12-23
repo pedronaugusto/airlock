@@ -353,6 +353,27 @@ test "remove syncs the directory that held the name, even while the file is open
     try testing.expectError(error.FileNotFound, airlock.remove(h.io(), s.dir(), "sub/a", .{}));
 }
 
+test "remove leaves a directory, an empty one too, and says so" {
+    if (!is_tested_os) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    const io = testing.io;
+    try s.dir().createDirPath(io, "d");
+    // macOS answers for a directory as it does for a file it protects.
+    const refused: anyerror = if (is_darwin) error.PermissionDenied else error.IsDir;
+    try testing.expectError(refused, airlock.remove(io, s.dir(), "d", .{}));
+    (try s.dir().openDir(io, "d", .{})).close(io);
+    // A link to a directory is a name of its own, and goes.
+    s.dir().symLink(io, "d", "to-d", .{ .is_directory = true }) catch |err| switch (err) {
+        // Windows without the right to make links.
+        error.PermissionDenied, error.AccessDenied => return error.SkipZigTest,
+        else => |e| return e,
+    };
+    _ = try airlock.remove(io, s.dir(), "to-d", .{});
+    try testing.expectEqual(@as(usize, 1), (try s.entries("d")).count);
+    try testing.expectEqual(@as(usize, 1), (try s.entries("d")).prefixed);
+}
+
 test "a refused directory sync after a rename leaves it ordered" {
     if (!is_linux) return error.SkipZigTest;
     var s: harness.Scratch = .init();
