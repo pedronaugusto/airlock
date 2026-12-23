@@ -407,11 +407,19 @@ pub const Writer = struct {
         w.offset += n;
         w.since += n;
         if (w.threshold == 0 or w.since < w.threshold) return n;
-        sys.writeback(w.io, p.tempFile().handle, w.offset - w.since, w.since) catch |err| {
+        sys.writeback(w.io, p.tempFile().handle, w.offset - w.since, w.since) catch |err| switch (err) {
+            // The bytes are written: the task's next cancelation point tells
+            // it, and the next write starts this writeback again.
+            error.Canceled => {
+                w.io.recancel();
+                return n;
+            },
             // A writeback error is a failed sync: the commit poisons.
-            w.err = err;
-            p.cause = err;
-            return error.WriteFailed;
+            else => |e| {
+                w.err = e;
+                p.cause = e;
+                return error.WriteFailed;
+            },
         };
         w.since = 0;
         return n;
@@ -513,12 +521,17 @@ pub fn commit(p: *Staged, comptime fallback: Fallback, io: Io, options: CommitOp
 }
 
 /// Flushes a writer in use. Any failure, a write's or a writeback's, is a
-/// failed sync.
+/// failed sync, but a cancel: a canceled write wrote nothing, and the
+/// writer still holds its bytes.
 pub fn flushWriter(p: *Staged, io: Io) CommitError!void {
     if (p.cause) |cause| return p.poison(io, cause);
     const w = if (p.writer_state) |*active| active else return;
     w.interface.flush() catch {
         const cause = w.err orelse error.InputOutput;
+        if (cause == error.Canceled) {
+            p.cause = null;
+            return error.Canceled;
+        }
         return p.poison(io, cause);
     };
 }

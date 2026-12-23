@@ -17,6 +17,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `Batch.commit` at `.none` writes what a pending's `writer` still held before it publishes the file, and a write that fails there publishes nothing. The file was published without those bytes.
 - `Pending.writer` called again first writes what the writer before it still held. Those bytes were left out of the file, and the commit succeeded.
+- A cancel while `Pending.commit` writes what the writer still held returns `error.Canceled` with the pending open and its bytes in the writer, to commit again. The temp was removed.
 
 ## [0.8.3] - 2026-12-22
 
