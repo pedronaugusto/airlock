@@ -15,20 +15,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- `create` makes the temp of a replace with the permissions of the file it replaces, which it had set just after the create: a `0600` file's temp was open to others until then. A copy on macOS is not a clone where its source is open to its group or everyone and the copy is not, as the clone had the source's permissions for a moment.
-- `Batch.commit` at `.none` writes what a pending's `writer` still held before it publishes the file, and a write that fails there publishes nothing. The file was published without those bytes.
-- `Batch.commit` at `.ordered` on macOS and Windows orders every file it holds, not only its pendings: a file added by `addFile` or `addPath`, and one `keep_existing` kept, gets a barrier (a flush on Windows) on its volume, and a refused one is reported. Such a file was only written out, and the batch answered `.ordered`.
-- `Batch.fence` holds in a batch over several volumes on macOS and Windows: each volume renamed on before the fence is flushed there. One barrier or flush was made, on the volume of the last directory alone. A batch on one volume makes the calls it made.
-- `Batch.commit` on a Windows file system that opens no directory for a flush publishes and is `.ordered`, as `Pending.commit` is. It was `error.PublishedNotDurable`.
-- `Batch.failure` after a cancel that landed while a commit waited for its concurrent syncs is the first entry of that group, with `error.Canceled`. It was null.
-- `rename` and `renamePreserve` of a directory whose name is given with a separator at its end (`b/y/`) sync the directory that holds the name. At the new name they synced the renamed directory itself, and at the old one the call was `error.PublishedNotDurable`.
-- `symLink` on Windows removes the name it made when the link cannot be, as for a user without the right to create links (`error.PermissionDenied`), and says in `Diagnostics.left` when it could not. An empty temp file or directory stayed behind each time.
-- A NUL in a name or in a link's target is `error.BadPathName` from every call that takes one, on macOS, Linux and the BSDs, and in a link's target on Windows. A build with safety checks stopped there, and one without acted on the name before the NUL.
-- `resolve` and `makePath` on Windows enter a directory the user may only read, as on every other system. It was `error.AccessDenied`: each directory was opened with the right to add files to it, which only its sync needs.
-- `resolve` returns `error.Canceled` for a cancel that lands while it asks whether a link is where a directory should be. It was `error.NotDir`, and the task was not told.
-- A commit at `create_new` or `keep_existing` that finds the name taken removes its temp whatever the task is told: a cancel there left it, and with a `Lock` its lock file. A temp that cannot be removed is in `Diagnostics.left`, and the commit is `error.PathAlreadyExists` or `kept` all the same, where it was the removal's error.
-- `Pending.writer` called again first writes what the writer before it still held. Those bytes were left out of the file, and the commit succeeded.
-- A cancel while `Pending.commit` writes what the writer still held returns `error.Canceled` with the pending open and its bytes in the writer, to commit again. The temp was removed.
+- `create` makes the temp of a replace with the permissions of the file it replaces, and a temp with exact permissions with those: it is never open to more than the file it will be. On macOS a source its group or everyone may read or write where they may not the copy is copied, not cloned, and `clone = .always` is `error.CloneUnsupported` there.
+- `Batch.commit` at every level, `.none` too, writes what a pending's `writer` still holds before it publishes the file, and a write that fails there publishes nothing.
+- `Batch.commit` at `.ordered` on macOS and Windows orders every file it holds: one added by `addFile` or `addPath`, and one `keep_existing` kept, gets a barrier (a flush on Windows) on its volume as a pending does, and a refused one is reported.
+- `Batch.fence` holds in a batch over several volumes on macOS and Windows: each volume renamed on before the fence is flushed there. A batch on one volume makes one call at a fence.
+- `Batch.commit` on a Windows file system that opens no directory for a flush publishes and is `.ordered`, as `Pending.commit` is. `Batch.commitOrRefuse` is `error.LevelUnavailable` there with nothing published, for one more open of each directory.
+- `Batch.failure` after a cancel that lands while a commit waits for its concurrent syncs is the first entry of that group, with `error.Canceled`.
+- `rename` and `renamePreserve` of a directory whose name is given with a separator at its end (`b/y/`) sync the directory that holds the name.
+- `symLink` on Windows removes the name it made when the link cannot be, as for a user without the right to create links (`error.PermissionDenied`), and says in `Diagnostics.left` when it could not.
+- A NUL in a name or in a link's target is `error.BadPathName` from every call that takes one, on macOS, Linux and the BSDs, and in a link's target on Windows.
+- `resolve` and `makePath` on Windows enter a directory the user may only read, as on every other system.
+- `resolve` returns `error.Canceled` for a cancel that lands while it asks whether a link is where a directory should be, and `lockHolder` for one that lands while it reads the holder file.
+- A commit at `create_new` or `keep_existing` that finds the name taken removes its temp whatever the task is told, and with a `Lock` its lock file. A temp that cannot be removed is in `Diagnostics.left`, and the commit is `error.PathAlreadyExists` or `kept` all the same.
+- `Pending.writer` called again first writes what the writer before it still holds.
+- A cancel while `Pending.commit` writes what the writer still holds returns `error.Canceled` with the pending open and its bytes in the writer, to commit again.
 
 ## [0.8.3] - 2026-12-22
 

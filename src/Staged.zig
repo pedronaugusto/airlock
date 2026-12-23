@@ -180,8 +180,8 @@ pub fn create(io: Io, dir: Io.Dir, dest_sub_path: []const u8, options: CreateOpt
         .diagnostics = options.diagnostics,
     };
     errdefer p.parent.close(io);
-    // Known before the create: a temp opened wider and narrowed after could
-    // be opened by others in between, and read through that descriptor since.
+    // Known before the create, so the temp is open to no more than the file
+    // it will be at any time.
     const mode: ?Io.File.Permissions = switch (options.mode) {
         .default => null,
         .exact => |perm| perm,
