@@ -779,6 +779,28 @@ test "setTimes sets a directory's times and a link's own, never its target's" {
     try testing.expectError(error.FileNotFound, airlock.setTimes(io, s.dir(), "absent", .{ .modify_timestamp = .now }));
 }
 
+test "setTimes gives a time past what the system can hold as the nearest one" {
+    if (!is_tested_os) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    const io = testing.io;
+    try s.write("a", "x");
+    const at: Io.Timestamp = .{ .nanoseconds = 1_000_000_000 * 1_000_000_000 };
+    for ([_]i96{ std.math.maxInt(i96), std.math.maxInt(i64) * std.time.ns_per_s }) |after| {
+        try airlock.setTimes(io, s.dir(), "a", .{ .modify_timestamp = .{ .new = at } });
+        try airlock.setTimes(io, s.dir(), "a", .{ .modify_timestamp = .{ .new = .{ .nanoseconds = after } } });
+        // As far as the file system goes, which is past 2030 in every one.
+        try testing.expect((try airlock.stat(io, s.dir(), "a", .{})).mtime.nanoseconds > 1_900_000_000 * 1_000_000_000);
+    }
+    // 1601 itself is the time that leaves a file's own on Windows.
+    const filetime_zero: i96 = -11_644_473_600 * 1_000_000_000;
+    for ([_]i96{ std.math.minInt(i96), std.math.minInt(i64) * std.time.ns_per_s, filetime_zero }) |before| {
+        try airlock.setTimes(io, s.dir(), "a", .{ .modify_timestamp = .{ .new = at } });
+        try airlock.setTimes(io, s.dir(), "a", .{ .modify_timestamp = .{ .new = .{ .nanoseconds = before } } });
+        try testing.expect((try airlock.stat(io, s.dir(), "a", .{})).mtime.nanoseconds <= 0);
+    }
+}
+
 test "a link's target with a NUL in it is BadPathName, and nothing is made" {
     if (!is_tested_os) return error.SkipZigTest;
     var s: harness.Scratch = .init();

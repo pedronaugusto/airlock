@@ -596,7 +596,8 @@ pub const SetTimesError = sys.SetTimesError;
 
 /// Sets the times of what `sub_path` names relative to `dir`, a file or a directory, and of a
 /// link itself, never what it names. On every platform, where `std.Io.Dir.setTimestamps` panics
-/// on Windows. Not synced: a batch or `syncDir` makes it durable.
+/// on Windows. A time the system cannot be given is the nearest it can (on Windows the years 1601
+/// to 30828), and a file system may keep less. Not synced: a batch or `syncDir` makes it durable.
 pub fn setTimes(io: Io, dir: Io.Dir, sub_path: []const u8, options: Io.File.SetTimestampsOptions) SetTimesError!void {
     return sys.setTimes(io, dir.handle, sub_path, options);
 }

@@ -36,6 +36,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Volume.of` answers on every Linux target: 32-bit ones, s390x and 64-bit PowerPC as x86_64 and aarch64.
 - On 32-bit Linux without a C library a file past 2 GiB is synced by its path and written through a `Pending`, which builds there with its `writer`. `writeback_bytes` starts no early writeback on a 32-bit target.
 - A replace on Windows that fails on a file system without the POSIX rename (FAT, some SMB servers) leaves a read-only target read-only.
+- `setTimes` gives a time the system's call cannot hold as the nearest one it can: on Windows the years 1601 to 30828, elsewhere what a `timespec` counts.
 
 ## [0.8.3] - 2026-12-22
 

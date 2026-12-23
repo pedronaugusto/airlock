@@ -2058,8 +2058,32 @@ fn createTempWindows(io: Io, root: windows.HANDLE, name: []const u8, read: bool)
 
 pub const SetTimesError = OpenFileError || Io.Dir.SetTimestampsError;
 
-/// The times of what `sub_path` names relative to `dir`, a link's own and never its target's.
-pub fn setTimes(io: Io, dir: Handle, sub_path: []const u8, options: Io.File.SetTimestampsOptions) SetTimesError!void {
+/// The first and the last time the system's call can be given: on Windows a
+/// FILETIME's, from its first tick, since zero leaves a time as it is, to the
+/// last an i64 counts; elsewhere a `timespec`'s.
+const settable: struct { first: Io.Timestamp, last: Io.Timestamp } = if (is_windows) .{
+    .first = windows.fromSysTime(1),
+    .last = windows.fromSysTime(std.math.maxInt(i64)),
+} else .{
+    .first = .{ .nanoseconds = std.math.minInt(@FieldType(posix.timespec, "sec")) * std.time.ns_per_s },
+    .last = .{ .nanoseconds = std.math.maxInt(@FieldType(posix.timespec, "sec")) * std.time.ns_per_s + std.time.ns_per_s - 1 },
+};
+
+/// `time`, or the nearest one the system's call can be given.
+fn withinSettable(time: Io.File.SetTimestamp) Io.File.SetTimestamp {
+    return switch (time) {
+        .unchanged, .now => time,
+        .new => |t| .{ .new = .{ .nanoseconds = std.math.clamp(t.nanoseconds, settable.first.nanoseconds, settable.last.nanoseconds) } },
+    };
+}
+
+/// The times of what `sub_path` names relative to `dir`, a link's own and never its target's; one
+/// the system's call cannot be given is the nearest it can.
+pub fn setTimes(io: Io, dir: Handle, sub_path: []const u8, asked: Io.File.SetTimestampsOptions) SetTimesError!void {
+    const options: Io.File.SetTimestampsOptions = .{
+        .access_timestamp = withinSettable(asked.access_timestamp),
+        .modify_timestamp = withinSettable(asked.modify_timestamp),
+    };
     if (is_windows) return setTimesWindows(io, dir, sub_path, options);
     const path = try posixPath(sub_path);
     const times = [2]posix.timespec{ Io.Threaded.setTimestampToPosix(options.access_timestamp), Io.Threaded.setTimestampToPosix(options.modify_timestamp) };
