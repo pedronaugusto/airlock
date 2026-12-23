@@ -8,7 +8,7 @@
 //! |---|---|---|---|
 //! | 1. each file | `fdatasync` (`fsync` at `full`), `parallel` at once | `fsync` (W), `parallel` at once | `NO_SYNC` (W) |
 //! | 2. each volume a pending is on; at `ordered`, each volume a file is on | none | `F_BARRIERFSYNC` (B) | `NtFlushBuffersFile` (F) |
-//! | 3. renames, in add order | `fence`: `fsync` of every directory touched since the last fence | `fence`: W of those, then one B | `fence`: W of those, then one F |
+//! | 3. renames, in add order | `fence`: `fsync` of every directory touched since the last fence | `fence`: W of those, then one B; F on each of their volumes if the renames span several | `fence`: W of those, then F on each of their volumes |
 //! | 3b. `keep_existing` found the name taken | the existing file is synced, and its directory in step 4 | W, and its directory in step 4 | W, and its directory in step 4 |
 //! | 4. each distinct directory | `fsync`, `parallel` at once | W | W |
 //! | 5. each volume | none | `F_FULLFSYNC` (F) | `NtFlushBuffersFile` (F) |
@@ -126,8 +126,9 @@ pub const Slot = struct {
     refused: bool = false,
     /// Private: the first slot of its directory once step 4 sorted them.
     distinct: bool = false,
-    /// Private: `id.volume` and `device` name the volume a file slot's
-    /// sync registered, for the parent that later stands for it.
+    /// Private: `id.volume` and `device` name the volume a pending is on:
+    /// its sync registered it, for the parent that later stands for it, or
+    /// a fence asked.
     on_volume: bool = false,
 
     /// The batch opened `h` for this slot: it is the slot's handle until
@@ -314,6 +315,9 @@ pub const Volume = struct {
     /// and its name.
     temp: ?sys.Handle = null,
     temp_name: ?[]const u8 = null,
+    /// A directory on the volume a fence wrote out, for the fence's device
+    /// call.
+    fenced: ?*const Slot = null,
 };
 
 const max_volumes = 16;
@@ -731,31 +735,69 @@ fn Run(comptime fallback: Fallback) type {
         }
 
         /// A fence: every directory renamed into since the last fence is synced
-        /// (Darwin and Windows: written out, then one barrier or flush on the
-        /// last), so the renames after it reach the disk after these. A fence
-        /// the filesystem cannot keep, because it refuses a directory's sync,
-        /// leaves the batch `.written` at best: each file still ends old or
-        /// new, but a crash may show a rename after the fence without those
+        /// (Darwin and Windows: written out, then one device call on each of
+        /// their volumes), so the renames after it reach the disk after these.
+        /// A fence the filesystem cannot keep, because it refuses a directory's
+        /// sync, leaves the batch `.written` at best: each file still ends old
+        /// or new, but a crash may show a rename after the fence without those
         /// before it.
         fn fenceDirs(r: *Self, segment: []Slot, at: *const Slot) E!void {
-            var last: ?*Slot = null;
             for (segment, 0..) |*s, i| {
                 if (s.kind != .pending or !s.touched) continue;
                 if (seenHandle(segment[0..i], s.handle)) continue;
-                last = s;
                 if (is_darwin or is_windows) {
                     const reached = r.writeoutDir(s.handle) catch |err| return r.fail(s, err);
                     if (reached == .none) try r.part(s, .written);
+                    if (r.fencedVolume(s) catch |err| return r.fail(s, err)) |v| {
+                        v.fenced = s;
+                    } else try r.fenceFlush(s, at, false);
                 } else {
                     syncDirOne(r, s);
                     if (s.err) |err| return r.fail(s, err);
                     try r.part(s, if (s.refused) .written else s.reached);
                 }
             }
-            const s = last orelse return;
             if (!is_darwin and !is_windows) return;
-            const reached = r.flushDir(s.handle, true) catch |err| return r.fail(at, err);
+            const barrier_ok = r.renamesShareVolume();
+            for (r.volumes[0..r.volume_count]) |*v| {
+                const s = v.fenced orelse continue;
+                v.fenced = null;
+                try r.fenceFlush(s, at, barrier_ok);
+            }
+        }
+
+        /// The volume a renamed pending's directory is on, asked for if the
+        /// pending's sync registered none; null once the table is full.
+        fn fencedVolume(r: *Self, s: *Slot) Error!?*Volume {
+            if (!s.on_volume) {
+                s.id = try sys.statId(r.io, s.handle);
+                s.device = if (is_windows) try sys.volumeName(r.io, s.handle) else no_device;
+                s.on_volume = true;
+            }
+            return r.volume(s.id.volume, s.device, s.handle, true, s.index);
+        }
+
+        /// A fence's device call through the directory of `s`.
+        fn fenceFlush(r: *Self, s: *const Slot, at: *const Slot, barrier_ok: bool) E!void {
+            const reached = r.flushDir(s.handle, barrier_ok) catch |err| return r.fail(at, err);
             if (!reached.atLeast(.ordered)) try r.part(s, Reached.min(reached, .written));
+        }
+
+        /// Whether every rename of the batch is known to be on one volume. A
+        /// barrier orders what reaches its own device only: with a rename on
+        /// another, a fence needs a flush.
+        fn renamesShareVolume(r: *Self) bool {
+            var first: ?*const Slot = null;
+            for (r.slots()) |*s| {
+                if (s.kind != .pending) continue;
+                if (!s.on_volume) return false;
+                const one = first orelse {
+                    first = s;
+                    continue;
+                };
+                if (s.id.volume != one.id.volume or s.device != one.device) return false;
+            }
+            return true;
         }
 
         fn seenHandle(earlier: []const Slot, handle: sys.Handle) bool {

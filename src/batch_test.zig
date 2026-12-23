@@ -239,6 +239,79 @@ test "a fence on Darwin writes out every directory touched, then one barrier" {
     try testing.expectEqualSlices(Call, &.{ .sync_writeout, .sync_writeout, .sync_barrier, .rename }, calls[i .. i + 4]);
 }
 
+/// How many times `call` was made between the `n`-th rename and the next.
+fn countAfterRename(h: *Seam, n: usize, call: Call) !usize {
+    var renames: usize = 0;
+    var count: usize = 0;
+    for (h.fio.trace().records()) |r| {
+        const f = r.event.foreign orelse continue;
+        const c: Call = @fromBackingInt(@as(u8, @intCast(f.call)));
+        if (c == .rename or c == .win_rename_ex) {
+            if (renames == n) return count;
+            renames += 1;
+        } else if (renames == n and c == call) count += 1;
+    }
+    return error.TestExpectedRename;
+}
+
+test "Windows: a fence flushes each volume renamed on before it" {
+    if (!is_windows) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    for ([_][]const u8{ "one", "two" }) |name| try s.dir().createDirPath(testing.io, name);
+    // The first file is on a volume of its own: another device name.
+    const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{
+        .{ .at = .{ .nth = .{ .call = .volume_name, .n = 1 } }, .fault = .{ .value = 0xfeed } },
+    } });
+    defer h.destroy();
+    const io = h.io();
+    var a = try pending(io, s.dir(), "one/a", "a");
+    defer a.discard(io);
+    var b = try pending(io, s.dir(), "two/b", "b");
+    defer b.discard(io);
+    var c = try pending(io, s.dir(), "two/c", "c");
+    defer c.discard(io);
+    var slots: [4]airlock.Batch.Slot = undefined;
+    var batch: airlock.Batch = .init(&slots);
+    defer batch.reset(io);
+    batch.addPending(io, &a, .replace);
+    batch.addPending(io, &b, .replace);
+    batch.fence();
+    batch.addPending(io, &c, .replace);
+    h.reset();
+    _ = try batch.commit(io, .{ .parallel = 1 });
+    try testing.expectEqual(@as(usize, 2), try countAfterRename(h, 2, .sync_writeout));
+    try testing.expectEqual(@as(usize, 2), try countAfterRename(h, 2, .sync_full));
+}
+
+test "a fence on Darwin flushes where a later rename is not known to be on the same volume" {
+    if (!is_darwin) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{seam.fail(.rename, 1, .ACCES)} });
+    defer h.destroy();
+    const io = h.io();
+    // Synced by a commit of its own, the batch does not sync it again and
+    // so learns no volume from it.
+    var later = try pending(io, s.dir(), "later", "l");
+    defer later.discard(io);
+    try testing.expectError(error.AccessDenied, later.commit(io, .{}));
+    h.setPlan(&.{});
+    var first = try pending(io, s.dir(), "first", "f");
+    defer first.discard(io);
+    var slots: [3]airlock.Batch.Slot = undefined;
+    var batch: airlock.Batch = .init(&slots);
+    defer batch.reset(io);
+    batch.addPending(io, &first, .replace);
+    batch.fence();
+    batch.addPending(io, &later, .replace);
+    h.reset();
+    _ = try batch.commit(io, .{ .parallel = 1 });
+    try testing.expectEqual(@as(usize, 1), try countAfterRename(h, 1, .sync_writeout));
+    try testing.expectEqual(@as(usize, 0), try countAfterRename(h, 1, .sync_barrier));
+    try testing.expectEqual(@as(usize, 1), try countAfterRename(h, 1, .sync_full));
+}
+
 test "keep_existing on a taken name syncs the existing file inside the batch" {
     if (!is_tested_os) return error.SkipZigTest;
     var s: harness.Scratch = .init();
