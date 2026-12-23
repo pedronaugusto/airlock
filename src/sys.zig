@@ -1905,20 +1905,34 @@ fn openReadOnlyForSync(io: Io, root: windows.HANDLE, sub_path: []const u8) OpenF
     return handle;
 }
 
-/// Clears the read-only attribute of `name` in `root`, and says whether it
-/// was set. A cancel is returned, never read as "not read-only".
-fn clearReadOnly(io: Io, root: windows.HANDLE, name: []const u8) Io.Cancelable!bool {
+/// Clears the read-only attribute of `name` in `root`, and gives the
+/// attributes it had, for `restoreAttributes`; null when it was not set, or
+/// stays. A cancel is returned, never read as "not read-only".
+fn clearReadOnly(io: Io, root: windows.HANDLE, name: []const u8) Io.Cancelable!?windows.FILE.ATTRIBUTE {
     const attributes = openAttributes(io, root, name) catch |err| switch (err) {
         error.Canceled => return error.Canceled,
-        else => return false,
+        else => return null,
     };
     defer release(io, attributes);
-    const info = basicInformation(attributes) orelse return false;
-    if (!info.FileAttributes.READONLY) return false;
+    const info = basicInformation(attributes) orelse return null;
+    if (!info.FileAttributes.READONLY) return null;
     var writable = info.FileAttributes;
     writable.READONLY = false;
     const status = try setAttributes(io, attributes, writable);
-    return status == .SUCCESS;
+    return if (status == .SUCCESS) info.FileAttributes else null;
+}
+
+/// Gives `name` in `root` back the attributes `clearReadOnly` found, as
+/// cleanup: a cancel must not leave the file writable, so it waits for the
+/// caller's next cancelation point.
+fn restoreAttributes(io: Io, root: windows.HANDLE, name: []const u8, had: windows.FILE.ATTRIBUTE) void {
+    const protection = io.swapCancelProtection(.blocked);
+    defer _ = io.swapCancelProtection(protection);
+    // The rename that failed is what the caller is told; a name that is gone
+    // or cannot be opened has nothing to give back to.
+    const attributes = openAttributes(io, root, name) catch return;
+    defer release(io, attributes);
+    _ = setAttributes(io, attributes, had) catch .CANCELLED;
 }
 
 /// A handle on `name` in `root` for its attributes alone, the link itself
@@ -2235,10 +2249,15 @@ pub fn renameByHandle(io: Io, handle: windows.HANDLE, from_dir: windows.HANDLE, 
     if (status == .INVALID_PARAMETER or status == .INVALID_INFO_CLASS or status == .NOT_SUPPORTED) {
         status = statusOf(try retryingNt(io, .rename, name, ntRenameByHandle, .{ handle, root, name, replace, false }), .NOT_SUPPORTED);
         // The legacy rename will not replace a read-only target: clear the
-        // attribute once and rename again.
-        if (status == .ACCESS_DENIED and replace and try clearReadOnly(io, root, name)) {
+        // attribute once and rename again. A target that stays has it back;
+        // it is opened again for that, since a handle on it held meanwhile
+        // would itself refuse the rename.
+        if (status == .ACCESS_DENIED and replace) if (try clearReadOnly(io, root, name)) |had| {
+            var replaced = false;
+            defer if (!replaced) restoreAttributes(io, root, name, had);
             status = statusOf(try retryingNt(io, .rename, name, ntRenameByHandle, .{ handle, root, name, replace, false }), .NOT_SUPPORTED);
-        }
+            replaced = status == .SUCCESS;
+        };
     }
     return switch (status) {
         .SUCCESS => .renamed,

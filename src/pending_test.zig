@@ -746,6 +746,29 @@ test "Windows: the legacy rename replaces a read-only file without waiting out t
     try testing.expectEqual(@as(u32, 2), h.count(.rename));
 }
 
+test "Windows: a read-only file the legacy rename cannot replace stays read-only" {
+    if (!is_windows) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    const read_only: Io.File.Permissions = @fromBackingInt(1); // FILE_ATTRIBUTE_READONLY
+    _ = try airlock.writeFile(testing.io, s.dir(), "a", "old", .{ .create = .{ .mode = .{ .exact = read_only } } });
+    // Denied with the attribute and without it, as where a reader holds the file; then canceled in between.
+    const Case = struct { second: seam.Plan.Entry, err: anyerror };
+    for ([_]Case{
+        .{ .second = seam.fail(.rename, 2, .ACCESS_DENIED), .err = error.AccessDenied },
+        .{ .second = .{ .at = .{ .nth = .{ .call = .rename, .n = 2 } }, .fault = .canceled }, .err = error.Canceled },
+    }) |case| {
+        const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{
+            seam.always(.win_rename_ex, .NOT_SUPPORTED), seam.fail(.rename, 1, .ACCESS_DENIED), case.second,
+        } });
+        defer h.destroy();
+        try testing.expectError(case.err, airlock.writeFile(h.io(), s.dir(), "a", "new", .{ .commit = .{ .busy_deadline = .fromNanoseconds(0) } }));
+        try testing.expectEqual(@as(u32, 2), h.count(.rename));
+        try expectContents(&s, "a", "old");
+        try testing.expect((try airlock.stat(testing.io, s.dir(), "a", .{})).attributes & 1 != 0); // FILE_ATTRIBUTE_READONLY
+    }
+}
+
 test "a gate stands a task at the first create of a name until the test lets it go" {
     if (!is_tested_os) return error.SkipZigTest;
     var s: harness.Scratch = .init();
