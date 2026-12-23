@@ -16,6 +16,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - `Batch.commit` at `.none` writes what a pending's `writer` still held before it publishes the file, and a write that fails there publishes nothing. The file was published without those bytes.
+- `Batch.commit` at `.ordered` on macOS and Windows orders every file it holds, not only its pendings: a file added by `addFile` or `addPath`, and one `keep_existing` kept, gets a barrier (a flush on Windows) on its volume, and a refused one is reported. Such a file was only written out, and the batch answered `.ordered`.
 - `Pending.writer` called again first writes what the writer before it still held. Those bytes were left out of the file, and the commit succeeded.
 - A cancel while `Pending.commit` writes what the writer still held returns `error.Canceled` with the pending open and its bytes in the writer, to commit again. The temp was removed.
 

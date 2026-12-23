@@ -7,13 +7,14 @@
 //! | Step | Linux | Darwin | Windows |
 //! |---|---|---|---|
 //! | 1. each file | `fdatasync` (`fsync` at `full`), `parallel` at once | `fsync` (W), `parallel` at once | `NO_SYNC` (W) |
-//! | 2. each volume, if there are renames | none | `F_BARRIERFSYNC` (B) | `NtFlushBuffersFile` (F) |
+//! | 2. each volume a pending is on; at `ordered`, each volume a file is on | none | `F_BARRIERFSYNC` (B) | `NtFlushBuffersFile` (F) |
 //! | 3. renames, in add order | `fence`: `fsync` of every directory touched since the last fence | `fence`: W of those, then one B | `fence`: W of those, then one F |
 //! | 3b. `keep_existing` found the name taken | the existing file is synced, and its directory in step 4 | W, and its directory in step 4 | W, and its directory in step 4 |
 //! | 4. each distinct directory | `fsync`, `parallel` at once | W | W |
 //! | 5. each volume | none | `F_FULLFSYNC` (F) | `NtFlushBuffersFile` (F) |
 //!
-//! At `ordered` a batch stops after the renames; at `none` it only renames.
+//! At `ordered` a batch stops after the renames, and what `keep_existing`
+//! synced among them gets a step 2 of its own; at `none` it only renames.
 //! A fence the filesystem cannot keep (it refuses a directory's sync)
 //! leaves the batch `.written` at best.
 //! Directories are told apart by their `FileId`, and volumes by their
@@ -336,7 +337,6 @@ fn Run(comptime fallback: Fallback) type {
         volume_count: u8 = 0,
         /// The weakest any part reached so far.
         reached: Reached = .full,
-        renames: u32 = 0,
         renamed: bool = false,
 
         fn slots(r: *Self) []Slot {
@@ -357,17 +357,20 @@ fn Run(comptime fallback: Fallback) type {
         }
 
         fn go(r: *Self) E!Reached {
-            for (r.slots()) |s| if (s.kind == .pending) {
-                r.renames += 1;
-            };
             const level = r.options.level;
             try r.openDirs();
-            if (level != .none) try r.syncFiles();
-            if (level != .none and r.renames > 0) try r.barrier();
+            if (level != .none) {
+                try r.syncFiles();
+                try r.barrier();
+            }
             try r.closeTemps();
             try r.publish();
-            if (@backingInt(level) < @backingInt(Level.data)) {
-                return if (level == .none) .none else Reached.min(r.reached, .ordered);
+            if (level == .none) return .none;
+            if (level == .ordered) {
+                // The files `keep_existing` kept were written out after the
+                // first barrier.
+                try r.barrier();
+                return Reached.min(r.reached, .ordered);
             }
             try r.syncDirs();
             try r.flushVolumes();
@@ -650,15 +653,23 @@ fn Run(comptime fallback: Fallback) type {
 
         // -- step 2: one barrier per volume -----------------------------------
 
+        /// Every volume a pending temp is on, before the renames. At
+        /// `ordered` no flush follows, so every volume something was only
+        /// written out on, pending or not.
         fn barrier(r: *Self) E!void {
             if (!is_darwin and !is_windows) return;
-            for (r.volumes[0..r.volume_count]) |v| {
-                const temp = v.temp orelse continue;
+            for (r.volumes[0..r.volume_count]) |*v| {
+                const unordered = r.options.level == .ordered and v.needs_flush;
+                const handle = v.temp orelse (if (unordered) v.handle else null) orelse continue;
                 const slot = r.findSlot(v.slot);
-                const reached = (if (is_windows)
-                    platform.volumeFlush(r.io, r.options.blocking, temp, v.temp_name)
+                const reached = (if (v.temp == null and v.is_dir)
+                    r.flushDir(handle, true)
                 else
-                    platform.volumeBarrier(r.io, r.options.blocking, temp, r.options.barrier, v.temp_name)) catch |err| return r.fail(slot, err);
+                    platform.volumeBarrier(r.io, r.options.blocking, handle, r.options.barrier, v.temp_name)) catch |err| return r.fail(slot, err);
+                // The temps are closed next.
+                v.temp = null;
+                v.temp_name = null;
+                if (unordered) v.needs_flush = false;
                 // A barrier or a flush keeps the order; a refused one leaves
                 // only what the fallback reached.
                 if (!reached.atLeast(.ordered)) try r.part(slot, reached);

@@ -98,6 +98,67 @@ test "files without renames: one flush per volume, no barrier" {
     }
 }
 
+test "files without renames at ordered: one barrier per volume, and a refused one is told" {
+    if (!is_darwin and !is_windows) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    for ([_][]const u8{ "x", "y" }) |name| try s.write(name, name);
+    const x = try s.dir().openFile(testing.io, "x", .{ .mode = .read_write });
+    defer x.close(testing.io);
+    const refusals = [_]seam.Plan.Entry{ seam.always(.sync_barrier, seam.refused), seam.always(.sync_full, seam.refused) };
+    for ([_]bool{ false, true }) |refused| {
+        if (refused and !is_darwin) continue;
+        const h = try Seam.create(testing.allocator, testing.io, .{});
+        defer h.destroy();
+        const io = h.io();
+        var slots: [4]airlock.Batch.Slot = undefined;
+        var batch: airlock.Batch = .init(&slots);
+        defer batch.reset(io);
+        if (refused) {
+            h.setPlan(&refusals);
+            batch.addFile(x);
+            try testing.expectError(error.LevelUnavailable, batch.commitOrRefuse(io, .{ .level = .ordered }));
+            batch.reset(io);
+            h.reset();
+        }
+        batch.addFile(x);
+        batch.addPath(s.dir(), "y");
+        const reached = try batch.commit(io, .{ .level = .ordered });
+        try testing.expectEqual(if (refused) airlock.Reached.written else airlock.Reached.ordered, reached);
+        try testing.expectEqual(@as(u32, 2), h.count(.sync_writeout));
+        try testing.expectEqual(@as(u32, 1), h.count(if (is_darwin) .sync_barrier else .sync_full));
+    }
+}
+
+test "at ordered an existing file kept by the batch gets a barrier after it is written out" {
+    if (!is_darwin and !is_windows) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    try s.write("obj", "theirs");
+    const h = try Seam.create(testing.allocator, testing.io, .{});
+    defer h.destroy();
+    const io = h.io();
+    var p = try pending(io, s.dir(), "obj", "ours");
+    defer p.discard(io);
+    var slots: [1]airlock.Batch.Slot = undefined;
+    var batch: airlock.Batch = .init(&slots);
+    defer batch.reset(io);
+    batch.addPending(io, &p, .keep_existing);
+    h.reset();
+    try testing.expectEqual(airlock.Reached.ordered, try batch.commit(io, .{ .level = .ordered, .parallel = 1 }));
+    try expectContents(&s, "obj", "theirs");
+    // The temp's writeout and barrier, then the kept file's.
+    const device: Call = if (is_darwin) .sync_barrier else .sync_full;
+    var buffer: [64]Call = undefined;
+    var syncs: [4]Call = undefined;
+    var n: usize = 0;
+    for (h.calls(&buffer)) |c| if (c == .sync_writeout or c == device) {
+        syncs[n] = c;
+        n += 1;
+    };
+    try testing.expectEqualSlices(Call, &.{ .sync_writeout, device, .sync_writeout, device }, syncs[0..n]);
+}
+
 test "renames happen in add order, and the directories are synced once each" {
     if (!is_tested_os) return error.SkipZigTest;
     var s: harness.Scratch = .init();

@@ -191,7 +191,8 @@ file through its writing handle (Linux data syncs and macOS writeouts run
 concurrently, bounded by `parallel`; Windows writes each one out), puts one
 barrier per volume before the renames, renames in the
 order the entries were added, syncs each distinct directory once, then flushes
-each volume once. A hundred files on macOS cost one barrier and one flush
+each volume once. At `ordered` it stops at the renames, and the barrier covers
+the volumes of its other files too. A hundred files on macOS cost one barrier and one flush
 instead of a hundred flush calls. That does not promise a hundredfold speedup:
 APFS can coalesce write-all-then-sync workloads. `parallel = 1` runs sequentially;
 when the `Io` cannot provide concurrency, the writeouts run inline. A `fence`
