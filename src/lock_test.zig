@@ -1,11 +1,14 @@
 //! `lock`: git's lock-file protocol, its contention and backoff, the holder
 //! file byte for byte as git writes and reads it, and `Temp.suffix` under it.
 const std = @import("std");
+const builtin = @import("builtin");
 const testing = std.testing;
 const Io = std.Io;
 const airlock = @import("airlock.zig");
 const sys = @import("sys.zig");
 const seam = @import("airlock.testing");
+
+const is_windows = builtin.target.os.tag == .windows;
 
 fn contents(io: Io, dir: Io.Dir, path: []const u8, buffer: []u8) ?[]const u8 {
     return dir.readFile(io, path, buffer) catch null;
@@ -55,6 +58,21 @@ test "a held lock is LockHeld, at once or after waiting, and taken once released
     first.release(io);
     var second = try airlock.lock(io, tmp.dir, "index", .{});
     second.release(io);
+}
+
+test "Windows: a directory that denies the lock file is AccessDenied, at once or after waiting" {
+    if (!is_windows) return error.SkipZigTest;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const h = try seam.Seam.create(testing.allocator, io, .{ .plan = &.{seam.always(.create_temp, .ACCESS_DENIED)} });
+    defer h.destroy();
+    try testing.expectError(error.AccessDenied, airlock.lock(h.io(), tmp.dir, "HEAD", .{}));
+    try testing.expectError(error.AccessDenied, airlock.lock(h.io(), tmp.dir, "HEAD", .{ .contention = .{ .wait = .fromMilliseconds(20) } }));
+    // Denied once, as by a scanner, and then taken.
+    h.setPlan(&.{seam.fail(.create_temp, 1, .ACCESS_DENIED)});
+    var lock = try airlock.lock(h.io(), tmp.dir, "HEAD", .{ .contention = .{ .wait = .fromSeconds(10) } });
+    lock.release(h.io());
 }
 
 test "a waiting lock is taken when its holder lets go" {

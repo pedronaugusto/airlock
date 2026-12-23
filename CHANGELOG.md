@@ -30,6 +30,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Pending.writer` called again first writes what the writer before it still holds.
 - A cancel while `Pending.commit` writes what the writer still holds returns `error.Canceled` with the pending open and its bytes in the writer, to commit again.
 - A lock with `Holder.pid_file` makes its holder file anew: a link at `<path>~pid.lock` is replaced, and the file it names is left as it was.
+- `lock` on Windows in a directory where this user may not create a file is `error.AccessDenied`, at once or when the wait runs out; `error.LockHeld` is for a lock that is there.
 
 ## [0.8.3] - 2026-12-22
 
