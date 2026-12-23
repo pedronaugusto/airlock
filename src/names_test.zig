@@ -73,9 +73,9 @@ test "renamePreserve moves a file or a directory to a free name, and syncs as a 
     try testing.expectEqual(airlock.Reached.full, try airlock.renamePreserve(io, s.dir(), "b", s.dir(), "sub/b", .{}));
     try testing.expectEqual(@as(u32, 2), h.count(.sync_dir));
     h.reset();
-    // Below `data` nothing is synced, and nothing claimed.
-    try testing.expectEqual(airlock.Reached.none, try airlock.renamePreserve(io, s.dir(), "d", s.dir(), "sub/d", .{ .sync = .{ .level = .none } }));
-    try testing.expectEqual(@as(u32, 0), h.count(.sync_dir));
+    // A directory moves as a file does.
+    try testing.expectEqual(airlock.Reached.full, try airlock.renamePreserve(io, s.dir(), "d", s.dir(), "sub/d", .{}));
+    try testing.expectEqual(@as(u32, 2), h.count(.sync_dir));
     (try s.dir().openDir(testing.io, "sub/d", .{})).close(testing.io);
     var buffer: [4]u8 = undefined;
     try testing.expectEqualStrings("1", s.read("sub/b", &buffer).?);

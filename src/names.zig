@@ -84,12 +84,13 @@ pub const RenamePreserveError = RenamePreserveUnsyncedError || error{
 };
 
 /// Renames `old` (relative to `old_dir`) to `new` (relative to `new_dir`)
-/// only where nothing is at `new`, then syncs as `rename` does; a level
-/// below `.data` syncs nothing and reaches `.none`. Whatever is at `new`,
-/// a file, a directory, a link to nothing or `old` itself, is left as it is
-/// and the call is `error.PathAlreadyExists`, the same on every host. A new
-/// spelling of `old`'s own name, where the file system reads both as one
-/// name (another case), is the file system's to rename or refuse.
+/// only where nothing is at `new`, then syncs as `rename` does. The level is
+/// `.data` or `.full`: one that syncs nothing is `renamePreserveUnsynced`,
+/// which has no sync to fail. Whatever is at `new`, a file, a directory, a
+/// link to nothing or `old` itself, is left as it is and the call is
+/// `error.PathAlreadyExists`, the same on every host. A new spelling of
+/// `old`'s own name, where the file system reads both as one name (another
+/// case), is the file system's to rename or refuse.
 ///
 /// The check and the rename are one step (`renameat2(NOREPLACE)`,
 /// `renameatx_np(RENAME_EXCL)`, a Windows rename that does not replace). A
@@ -100,8 +101,8 @@ pub const RenamePreserveError = RenamePreserveUnsyncedError || error{
 /// not be. Without hard links either, or where `old` is a directory, which
 /// has none, it is `error.OperationUnsupported`, and nothing changed.
 pub fn renamePreserve(io: Io, old_dir: Io.Dir, old: []const u8, new_dir: Io.Dir, new: []const u8, options: RenameOptions) RenamePreserveError!Reached {
+    assert.invariant(@backingInt(options.sync.level) >= @backingInt(Level.data), "airlock.renamePreserve: a rename that syncs nothing is renamePreserveUnsynced");
     try renameNew(io, old_dir, old, new_dir, new, options.busy_deadline, options.diagnostics);
-    if (@backingInt(options.sync.level) < @backingInt(Level.data)) return .none;
     return syncRenamed(io, old_dir, old, new_dir, new, options) catch |err| return notDurable(options.diagnostics, err);
 }
 
