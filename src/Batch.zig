@@ -227,9 +227,10 @@ pub const Error = Pending.CommitError || platform.SyncPathError || platform.DirS
 /// `Error`, and a filesystem that cannot keep the level.
 pub const CommitOrRefuseError = Error || error{
     /// A part of the batch reached less than the level. Darwin and Windows
-    /// know of a refused file sync before the first rename, and nothing is
-    /// published; a refused directory sync is learned of only after the
-    /// renames, and that is `PublishedNotDurable`.
+    /// know of a refused file sync before the first rename, and Windows of
+    /// a directory the filesystem opens for no flush: nothing is published.
+    /// A directory sync refused where it is made is learned of only after
+    /// the renames, and that is `PublishedNotDurable`.
     LevelUnavailable,
 };
 
@@ -268,7 +269,10 @@ pub fn commit(b: *Batch, io: Io, options: Options) Error!Reached {
 }
 
 /// `commit`, but a part that reaches less than `options.level` is
-/// `error.LevelUnavailable` rather than a weaker result.
+/// `error.LevelUnavailable` rather than a weaker result. On Windows each
+/// directory the batch is to flush is opened for it once more, before
+/// anything is synced: a filesystem that refuses that open has nothing
+/// published on it.
 pub fn commitOrRefuse(b: *Batch, io: Io, options: Options) CommitOrRefuseError!Reached {
     return b.commitAs(.refuse, io, options);
 }
@@ -364,6 +368,7 @@ fn Run(comptime fallback: Fallback) type {
             const level = r.options.level;
             try r.openDirs();
             if (level != .none) {
+                try r.askDirs();
                 try r.syncFiles();
                 try r.barrier();
             }
@@ -399,6 +404,49 @@ fn Run(comptime fallback: Fallback) type {
         fn ownCwd(r: *Self, s: *Slot) E!void {
             if (is_windows or s.handle != sys.at_fdcwd) return;
             s.adopt(sys.openDir(r.io, sys.at_fdcwd, ".") catch |err| return r.fail(s, err));
+        }
+
+        /// Windows, for a batch that refuses: opens each directory a fence or
+        /// step 4 is to flush as that flush will, and closes it again, so a
+        /// filesystem that opens none for one is known before anything is
+        /// published. Below `data` only a fence flushes, and only the
+        /// directories renamed into before it.
+        fn askDirs(r: *Self) E!void {
+            if (!is_windows or fallback != .refuse) return;
+            const all = r.slots();
+            const step_4 = @backingInt(r.options.level) >= @backingInt(Level.data);
+            var end = all.len;
+            if (!step_4) while (end > 0 and all[end - 1].kind != .fence) {
+                end -= 1;
+            };
+            for (all[0..end], 0..) |*s, i| {
+                var root = s.handle;
+                var path: []const u8 = "";
+                switch (s.kind) {
+                    .pending => {
+                        const p = s.pending.?;
+                        root = p.root.get().handle;
+                        path = p.parentSubPath() orelse "";
+                        if (sharesParent(all[0..i], root, path)) continue;
+                    },
+                    .dir, .dir_path => if (!step_4) continue,
+                    .file, .path, .fence => continue,
+                }
+                const flush = platform.openDirFlush(r.io, root, path, r.options.busy_deadline, .wait) catch |err| return r.fail(s, switch (err) {
+                    error.NoDevice => error.LevelUnavailable,
+                    else => |e| e,
+                });
+                sys.release(r.io, flush);
+            }
+        }
+
+        /// Whether an earlier pending's parent is `path` in `root`.
+        fn sharesParent(earlier: []const Slot, root: sys.Handle, path: []const u8) bool {
+            for (earlier) |*e| {
+                const p = e.pending orelse continue;
+                if (p.root.get().handle == root and std.mem.eql(u8, p.parentSubPath() orelse "", path)) return true;
+            }
+            return false;
         }
 
         /// Opens a pending's parent before its rename: the handle an earlier

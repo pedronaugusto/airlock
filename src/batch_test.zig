@@ -556,6 +556,30 @@ test "Windows: a batch where no directory can be opened for its flush is ordered
     try expectContents(&s, "a", "a");
 }
 
+test "Windows: a batch that refuses publishes nothing where no directory can be opened for its flush" {
+    if (!is_windows) return error.SkipZigTest;
+    // At `data` every directory is flushed, at `ordered` one a fence follows.
+    for ([_]airlock.Level{ .data, .ordered }) |level| {
+        var s: harness.Scratch = .init();
+        defer s.cleanup();
+        const h = try Seam.create(testing.allocator, testing.io, .{});
+        defer h.destroy();
+        const io = h.io();
+        var p = try pending(io, s.dir(), "a", "a");
+        defer p.discard(io);
+        var slots: [2]airlock.Batch.Slot = undefined;
+        var batch: airlock.Batch = .init(&slots);
+        defer batch.reset(io);
+        batch.addPending(io, &p, .replace);
+        batch.fence();
+        const refusals = [_]seam.Plan.Entry{seam.always(.open_dir, seam.refused)};
+        h.setPlan(&refusals);
+        try testing.expectError(error.LevelUnavailable, batch.commitOrRefuse(io, .{ .level = level }));
+        try testing.expectEqual(@as(u32, 0), h.count(.win_rename_ex));
+        try expectContents(&s, "a", null);
+    }
+}
+
 test "pendings in as many directories as slots stay within one descriptor per slot, plus parallel, at the peak" {
     if (is_windows or !is_tested_os) return error.SkipZigTest;
     var s: harness.Scratch = .init();
