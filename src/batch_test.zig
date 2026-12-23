@@ -553,6 +553,51 @@ fn expectReadOnly(dir: Io.Dir, name: []const u8) !void {
     return error.TestExpectedReadOnly;
 }
 
+test "a batch at every level publishes the bytes still in a pending's writer" {
+    if (!is_tested_os) return error.SkipZigTest;
+    for ([_]airlock.Level{ .none, .ordered, .data }) |level| {
+        var s: harness.Scratch = .init();
+        defer s.cleanup();
+        const io = testing.io;
+        var p = try airlock.create(io, s.dir(), "a", .{});
+        defer p.discard(io);
+        var buffer: [16]u8 = undefined;
+        try p.writer(io, &buffer).writeAll("buffered");
+        var slots: [1]airlock.Batch.Slot = undefined;
+        var batch: airlock.Batch = .init(&slots);
+        defer batch.reset(io);
+        batch.addPending(io, &p, .replace);
+        _ = try batch.commit(io, .{ .level = level });
+        try expectContents(&s, "a", "buffered");
+    }
+}
+
+test "a batch at none whose writer cannot write its last bytes publishes nothing" {
+    if (!is_tested_os) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    for ([_][]const u8{ "a", "b" }) |name| try s.write(name, "old");
+    const h = try Seam.create(testing.allocator, testing.io, .{});
+    defer h.destroy();
+    try h.fio.setPlan(&.{.{ .at = .{ .nth = .{ .call = .file_write_streaming, .n = 1 } }, .fault = .{ .fail = error.NoSpaceLeft } }});
+    const io = h.io();
+    var a = try pending(io, s.dir(), "a", "new");
+    defer a.discard(io);
+    var b = try airlock.create(io, s.dir(), "b", .{});
+    defer b.discard(io);
+    var buffer: [16]u8 = undefined;
+    try b.writer(io, &buffer).writeAll("buffered");
+    var slots: [2]airlock.Batch.Slot = undefined;
+    var batch: airlock.Batch = .init(&slots);
+    defer batch.reset(io);
+    batch.addPending(io, &a, .replace);
+    batch.addPending(io, &b, .replace);
+    try testing.expectError(error.NoSpaceLeft, batch.commit(io, .{ .level = .none }));
+    try testing.expectEqual(try airlock.Batch.SlotIndex.from(1, slots.len), batch.failure().?.slot);
+    for ([_][]const u8{ "a", "b" }) |name| try expectContents(&s, name, "old");
+    try testing.expectEqual(@as(usize, 2), (try s.entries(".")).count);
+}
+
 test "in place: a batch at none publishes files with no rename" {
     if (!is_tested_os) return error.SkipZigTest;
     var s: harness.Scratch = .init();

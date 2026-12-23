@@ -665,12 +665,14 @@ fn Run(comptime fallback: Fallback) type {
             }
         }
 
+        /// Each writer flushed, for a batch at `none`, where no sync did it.
         /// POSIX: each temp closed once, its error a failed sync. All of them
         /// before the first rename, so a failure here publishes nothing.
         fn closeTemps(r: *Self) E!void {
             for (r.slots()) |*s| {
                 const p = s.pending orelse continue;
                 if (p.state != .open) continue;
+                p.flushWriter(r.io) catch |err| return r.fail(s, err);
                 p.markSynced(r.io, s.reached) catch |err| return r.fail(s, err);
             }
         }

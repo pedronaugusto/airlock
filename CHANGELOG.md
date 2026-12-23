@@ -13,6 +13,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `renamePreserveUnsynced(io, old_dir, old, new_dir, new, busy_deadline)` (`RenamePreserveUnsyncedError`): the same rename with no sync after it, as `renameUnsynced` is `rename`'s.
 - `airlock.testing`'s `Seam.create` and `Seam.over` refuse a simulation without a disk, `error.SimulationWithoutDisk`: airlock's calls went to the real system without a word. A test that did this fails once its package takes this version.
 
+### Fixed
+
+- `Batch.commit` at `.none` writes what a pending's `writer` still held before it publishes the file, and a write that fails there publishes nothing. The file was published without those bytes.
+
 ## [0.8.3] - 2026-12-22
 
 ### Added
