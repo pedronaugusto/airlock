@@ -96,6 +96,10 @@ pub const RenamePreserveError = names.RenamePreserveError;
 /// Renames only where nothing is at the new name, and syncs as `rename`
 /// does; something there is `error.PathAlreadyExists` on every host.
 pub const renamePreserve = names.renamePreserve;
+/// What `renamePreserveUnsynced` can fail with.
+pub const RenamePreserveUnsyncedError = names.RenamePreserveUnsyncedError;
+/// Renames only where nothing is at the new name, with no sync.
+pub const renamePreserveUnsynced = names.renamePreserveUnsynced;
 /// What `remove` can fail with.
 pub const RemoveError = names.RemoveError;
 /// Removes a file and syncs its directory.

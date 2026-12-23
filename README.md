@@ -137,7 +137,8 @@ check and the rename are one step of the system's; on a file system without it
 the file is linked at the new name, which never replaces, and its old name
 removed, so a crash between the two leaves it under both. Where there are no
 hard links either, or the source is a directory, that is
-`error.OperationUnsupported` with nothing changed.
+`error.OperationUnsupported` with nothing changed. `renamePreserveUnsynced` is
+the same rename with no sync after it, as `renameUnsynced` is `rename`'s.
 
 A `Pending` is used in order, and a call out of turn stops the program in every
 build rather than reach a closed descriptor: `file` and `writer` only while the

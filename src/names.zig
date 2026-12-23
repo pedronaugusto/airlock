@@ -73,8 +73,11 @@ pub fn renameUnsynced(io: Io, old_dir: Io.Dir, old: []const u8, new_dir: Io.Dir,
     return sys.rename(io, old_dir.handle, old, new_dir.handle, new);
 }
 
+/// What `renamePreserveUnsynced` can fail with.
+pub const RenamePreserveUnsyncedError = Io.Dir.RenamePreserveError;
+
 /// What `renamePreserve` can fail with.
-pub const RenamePreserveError = Io.Dir.RenamePreserveError || error{
+pub const RenamePreserveError = RenamePreserveUnsyncedError || error{
     /// The rename happened; a directory sync after it failed or was
     /// canceled. `diagnostics` says which.
     PublishedNotDurable,
@@ -97,16 +100,27 @@ pub const RenamePreserveError = Io.Dir.RenamePreserveError || error{
 /// not be. Without hard links either, or where `old` is a directory, which
 /// has none, it is `error.OperationUnsupported`, and nothing changed.
 pub fn renamePreserve(io: Io, old_dir: Io.Dir, old: []const u8, new_dir: Io.Dir, new: []const u8, options: RenameOptions) RenamePreserveError!Reached {
-    try renameNew(io, old_dir, old, new_dir, new, options);
+    try renameNew(io, old_dir, old, new_dir, new, options.busy_deadline, options.diagnostics);
     if (@backingInt(options.sync.level) < @backingInt(Level.data)) return .none;
     return syncRenamed(io, old_dir, old, new_dir, new, options) catch |err| return notDurable(options.diagnostics, err);
 }
 
-fn renameNew(io: Io, old_dir: Io.Dir, old: []const u8, new_dir: Io.Dir, new: []const u8, options: RenameOptions) Io.Dir.RenamePreserveError!void {
+/// The rename `renamePreserve` makes, with no sync after it: `old` (relative
+/// to `old_dir`) to `new` (relative to `new_dir`) only where nothing is at
+/// `new`, refused and left as `renamePreserve` says, but not durable. On
+/// Windows it is retried for up to `busy_deadline` while a scanner or indexer
+/// holds either name. Where the file was linked at `new` and neither `old` nor
+/// that link can be removed, the call fails and the file has both names: only
+/// `renamePreserve`, with `diagnostics`, tells that from a rename not made.
+pub fn renamePreserveUnsynced(io: Io, old_dir: Io.Dir, old: []const u8, new_dir: Io.Dir, new: []const u8, busy_deadline: Io.Duration) RenamePreserveUnsyncedError!void {
+    return renameNew(io, old_dir, old, new_dir, new, busy_deadline, null);
+}
+
+fn renameNew(io: Io, old_dir: Io.Dir, old: []const u8, new_dir: Io.Dir, new: []const u8, busy: Io.Duration, diagnostics: ?*Diagnostics) Io.Dir.RenamePreserveError!void {
     if (is_darwin or is_windows) {
         if (try isSameFile(io, old_dir, old, new_dir, new)) return error.PathAlreadyExists;
     }
-    const how = claim(io, old_dir, old, new_dir, new, options.busy_deadline) catch |err| return switch (err) {
+    const how = claim(io, old_dir, old, new_dir, new, busy) catch |err| return switch (err) {
         // What a system may answer before it looks at `new`.
         error.AccessDenied,
         error.PermissionDenied,
@@ -120,7 +134,7 @@ fn renameNew(io: Io, old_dir: Io.Dir, old: []const u8, new_dir: Io.Dir, new: []c
         => if (try isTaken(io, old_dir, old, new_dir, new)) error.PathAlreadyExists else err,
         else => err,
     };
-    if (how == .linked) try dropLinked(io, old_dir, old, new_dir, new, options.diagnostics);
+    if (how == .linked) try dropLinked(io, old_dir, old, new_dir, new, diagnostics);
 }
 
 /// How the file came to be under its new name: moved, or linked there with

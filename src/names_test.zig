@@ -212,6 +212,82 @@ test "renamePreserve takes its link away when the old name cannot be removed, an
     try testing.expectEqualStrings("1", s.read("b", &buffer).?);
 }
 
+test "renamePreserveUnsynced moves to a free name and leaves a taken one, and syncs nothing" {
+    if (!is_tested_os) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    try s.write("a", "1");
+    try s.write("b", "2");
+    try s.dir().createDirPath(testing.io, "sub");
+    const h = try Seam.create(testing.allocator, testing.io, .{});
+    defer h.destroy();
+    const io = h.io();
+    // An empty directory is no more replaced than a file, nor is the file itself.
+    for ([_][]const u8{ "b", "sub", "a" }) |taken| {
+        try testing.expectError(error.PathAlreadyExists, airlock.renamePreserveUnsynced(io, s.dir(), "a", s.dir(), taken, .zero));
+    }
+    var buffer: [4]u8 = undefined;
+    try testing.expectEqualStrings("1", s.read("a", &buffer).?);
+    try testing.expectEqualStrings("2", s.read("b", &buffer).?);
+    try testing.expectError(error.FileNotFound, airlock.renamePreserveUnsynced(io, s.dir(), "gone", s.dir(), "c", .zero));
+    try airlock.renamePreserveUnsynced(io, s.dir(), "a", s.dir(), "sub/c", .zero);
+    try airlock.renamePreserveUnsynced(io, s.dir(), "sub", s.dir(), "moved", .zero);
+    try testing.expectEqualStrings("1", s.read("moved/c", &buffer).?);
+    try testing.expectEqual(@as(?[]const u8, null), s.read("a", &buffer));
+    try testing.expectEqual(@as(u32, 0), h.count(.sync_dir));
+}
+
+test "a rename that preserves moves a read-only file, synced or not" {
+    if (!is_tested_os) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    try s.write("a", "1");
+    const file = try s.dir().openFile(testing.io, "a", .{ .mode = .read_write });
+    defer file.close(testing.io);
+    const was = (try file.stat(testing.io)).permissions;
+    try file.setPermissions(testing.io, was.setReadOnly(true));
+    // Writable again, so that the directory can be removed.
+    defer file.setPermissions(testing.io, was) catch {};
+    var buffer: [4]u8 = undefined;
+    try airlock.renamePreserveUnsynced(testing.io, s.dir(), "a", s.dir(), "b", .zero);
+    try testing.expectEqualStrings("1", s.read("b", &buffer).?);
+    _ = try airlock.renamePreserve(testing.io, s.dir(), "b", s.dir(), "c", .{ .busy_deadline = .zero });
+    try testing.expectEqualStrings("1", s.read("c", &buffer).?);
+    try testing.expectEqual(@as(?[]const u8, null), s.read("a", &buffer));
+    try testing.expectEqual(@as(?[]const u8, null), s.read("b", &buffer));
+}
+
+test "renamePreserveUnsynced links and removes where a file system says it has no such rename, and leaves one name" {
+    if (is_windows or !is_tested_os) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    try s.write("a", "1");
+    try s.write("taken", "2");
+    // What macOS answers there, where Linux says `EINVAL`.
+    const none = seam.always(.rename_noreplace, .OPNOTSUPP);
+    const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{none} });
+    defer h.destroy();
+    const io = h.io();
+    var buffer: [4]u8 = undefined;
+    try testing.expectError(error.PathAlreadyExists, airlock.renamePreserveUnsynced(io, s.dir(), "a", s.dir(), "taken", .zero));
+    try testing.expectEqualStrings("2", s.read("taken", &buffer).?);
+    try airlock.renamePreserveUnsynced(io, s.dir(), "a", s.dir(), "b", .zero);
+    try testing.expectEqualStrings("1", s.read("b", &buffer).?);
+    try testing.expectEqual(@as(?[]const u8, null), s.read("a", &buffer));
+
+    // The old name does not go: the new one does.
+    h.setPlan(&.{ none, seam.fail(.unlink, 1, .ACCES) });
+    try testing.expectError(error.AccessDenied, airlock.renamePreserveUnsynced(io, s.dir(), "b", s.dir(), "c", .zero));
+    try testing.expectEqualStrings("1", s.read("b", &buffer).?);
+    try testing.expectEqual(@as(?[]const u8, null), s.read("c", &buffer));
+
+    // No links either: nothing is renamed.
+    h.setPlan(&.{ none, seam.always(.link, .OPNOTSUPP) });
+    try testing.expectError(error.OperationUnsupported, airlock.renamePreserveUnsynced(io, s.dir(), "b", s.dir(), "c", .zero));
+    try testing.expectEqualStrings("1", s.read("b", &buffer).?);
+    try testing.expectEqual(@as(?[]const u8, null), s.read("c", &buffer));
+}
+
 test "a directory sync that fails after a rename that preserves is PublishedNotDurable" {
     if (!is_tested_os) return error.SkipZigTest;
     var s: harness.Scratch = .init();
