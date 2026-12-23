@@ -537,6 +537,25 @@ test "Windows: NO_SYNC refused (ReFS) flushes each file instead" {
     try testing.expectEqual(@as(u32, 2), h.count(.sync_full));
 }
 
+test "Windows: a batch where no directory can be opened for its flush is ordered" {
+    if (!is_windows) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    const h = try Seam.create(testing.allocator, testing.io, .{});
+    defer h.destroy();
+    const io = h.io();
+    var p = try pending(io, s.dir(), "a", "a");
+    defer p.discard(io);
+    var slots: [1]airlock.Batch.Slot = undefined;
+    var batch: airlock.Batch = .init(&slots);
+    defer batch.reset(io);
+    batch.addPending(io, &p, .replace);
+    const refusals = [_]seam.Plan.Entry{seam.always(.open_dir, seam.refused)};
+    h.setPlan(&refusals);
+    try testing.expectEqual(airlock.Reached.ordered, try batch.commit(io, .{}));
+    try expectContents(&s, "a", "a");
+}
+
 test "pendings in as many directories as slots stay within one descriptor per slot, plus parallel, at the peak" {
     if (is_windows or !is_tested_os) return error.SkipZigTest;
     var s: harness.Scratch = .init();

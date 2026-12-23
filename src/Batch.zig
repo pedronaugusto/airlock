@@ -227,9 +227,9 @@ pub const Error = Pending.CommitError || platform.SyncPathError || platform.DirS
 /// `Error`, and a filesystem that cannot keep the level.
 pub const CommitOrRefuseError = Error || error{
     /// A part of the batch reached less than the level. Darwin and Windows
-    /// know before the first rename, and nothing is published; Linux
-    /// learns of a refused directory sync only after the renames, and
-    /// that is `PublishedNotDurable`.
+    /// know of a refused file sync before the first rename, and nothing is
+    /// published; a refused directory sync is learned of only after the
+    /// renames, and that is `PublishedNotDurable`.
     LevelUnavailable,
 };
 
@@ -677,7 +677,7 @@ fn Run(comptime fallback: Fallback) type {
                 // The temps are closed next.
                 v.temp = null;
                 v.temp_name = null;
-                if (unordered) v.needs_flush = false;
+                if (unordered or reached == .full) v.needs_flush = false;
                 // A barrier or a flush keeps the order; a refused one leaves
                 // only what the fallback reached.
                 if (!reached.atLeast(.ordered)) try r.part(slot, reached);
@@ -751,7 +751,10 @@ fn Run(comptime fallback: Fallback) type {
                 if (seenHandle(segment[0..i], s.handle)) continue;
                 if (is_darwin or is_windows) {
                     const reached = r.writeoutDir(s.handle) catch |err| return r.fail(s, err);
-                    if (reached == .none) try r.part(s, .written);
+                    if (reached == .none) {
+                        try r.part(s, .written);
+                        continue;
+                    }
                     if (r.fencedVolume(s) catch |err| return r.fail(s, err)) |v| {
                         v.fenced = s;
                     } else try r.fenceFlush(s, at, false);
@@ -905,19 +908,26 @@ fn Run(comptime fallback: Fallback) type {
         }
 
         /// Darwin `fsync` (W) of a directory; Windows `NO_SYNC` on a handle
-        /// reopened for it.
+        /// reopened for it, `.none` where the filesystem refuses that open.
         fn writeoutDir(r: *Self, handle: sys.Handle) Error!Reached {
             if (!is_windows) return platform.writeout(r.io, r.options.blocking, handle, null);
-            const flush = try platform.openDirFlush(r.io, handle, "", r.options.busy_deadline, .wait);
+            const flush = platform.openDirFlush(r.io, handle, "", r.options.busy_deadline, .wait) catch |err| switch (err) {
+                error.NoDevice => return .none,
+                else => |e| return e,
+            };
             defer sys.release(r.io, flush);
             return platform.writeout(r.io, r.options.blocking, flush, null);
         }
 
         /// One device flush through a directory: Darwin `F_FULLFSYNC`, Windows
-        /// `NtFlushBuffersFile` on a handle reopened for it.
+        /// `NtFlushBuffersFile` on a handle reopened for it, `.none` where the
+        /// filesystem refuses that open.
         fn flushDir(r: *Self, handle: sys.Handle, barrier_ok: bool) Error!Reached {
             if (is_windows) {
-                const flush = try platform.openDirFlush(r.io, handle, "", r.options.busy_deadline, .wait);
+                const flush = platform.openDirFlush(r.io, handle, "", r.options.busy_deadline, .wait) catch |err| switch (err) {
+                    error.NoDevice => return .none,
+                    else => |e| return e,
+                };
                 defer sys.release(r.io, flush);
                 return platform.flushFull(r.io, r.options.blocking, flush, .sync_full, null);
             }
