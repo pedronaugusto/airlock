@@ -86,7 +86,9 @@ pub fn state(p: *const Pending) State {
 /// `buffer` are written before the sync. With `writeback_bytes`, writeback
 /// starts every that many bytes. A failed write poisons the pending: what
 /// reached the file is unknown, and `commit` returns the write's error. The
-/// pending must not move while the writer is in use.
+/// pending must not move while the writer is in use. A second `writer`
+/// first writes what the one before it still holds, whose buffer must be
+/// there until then; the earlier writer is not used again.
 pub fn writer(p: *Pending, io: Io, buffer: []u8) *Io.Writer {
     return p.staged.writer(io, buffer);
 }

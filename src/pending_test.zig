@@ -458,6 +458,35 @@ test "the writer is flushed by commit, with writeback along the way on Linux" {
     try testing.expectEqual(@as(u32, if (is_linux) 1 else 0), h.count(.writeback));
 }
 
+test "a second writer continues the first: what the first still held is written before it" {
+    if (!is_tested_os) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    try s.write("failed", "old");
+    const h = try Seam.create(testing.allocator, testing.io, .{});
+    defer h.destroy();
+    const io = h.io();
+    var first: [16]u8 = undefined;
+    var second: [16]u8 = undefined;
+    {
+        var p = try airlock.create(io, s.dir(), "whole", .{});
+        defer p.discard(io);
+        try p.writer(io, &first).writeAll("header");
+        try p.writer(io, &second).writeAll("body");
+        _ = try p.commit(io, .{});
+        try expectContents(&s, "whole", "headerbody");
+    }
+    // The first writer's bytes cannot be written: the commit says so.
+    try h.fio.setPlan(&.{.{ .at = .{ .nth = .{ .call = .file_write_streaming, .n = 1 } }, .fault = .{ .fail = error.NoSpaceLeft } }});
+    var p = try airlock.create(io, s.dir(), "failed", .{});
+    defer p.discard(io);
+    try p.writer(io, &first).writeAll("header");
+    try p.writer(io, &second).writeAll("body");
+    try testing.expectError(error.NoSpaceLeft, p.commit(io, .{}));
+    try expectContents(&s, "failed", "old");
+    try expectNoTemps(&s);
+}
+
 test "a writeback error is a failed sync at commit" {
     if (!is_linux) return error.SkipZigTest;
     var s: harness.Scratch = .init();

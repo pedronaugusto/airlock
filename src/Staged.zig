@@ -422,6 +422,8 @@ pub const Writer = struct {
 pub fn writer(p: *Staged, io: Io, buffer: []u8) *Io.Writer {
     assert.invariant(p.state == .open, "Pending.writer: the temp is no longer open for writing");
     if (p.writer_state) |*w| {
+        // What the writer before it still holds goes first.
+        w.interface.flush() catch {}; // the write's error is in `cause`, which `commit` returns
         // A writer handed out again keeps its counts: the offset is the
         // file's.
         w.io = io;

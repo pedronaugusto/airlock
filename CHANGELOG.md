@@ -16,6 +16,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - `Batch.commit` at `.none` writes what a pending's `writer` still held before it publishes the file, and a write that fails there publishes nothing. The file was published without those bytes.
+- `Pending.writer` called again first writes what the writer before it still held. Those bytes were left out of the file, and the commit succeeded.
 
 ## [0.8.3] - 2026-12-22
 
