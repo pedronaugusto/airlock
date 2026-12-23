@@ -34,7 +34,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `remove` on Windows leaves an empty directory where it is and is `error.IsDir`, as on Linux. A link to a directory is removed.
 - `pruneTemps` removes temps on a file system whose directories do not say what an entry is (XFS without `ftype`, some network and FUSE mounts).
 - `Volume.of` answers on every Linux target: 32-bit ones, s390x and 64-bit PowerPC as x86_64 and aarch64.
-- On 32-bit Linux without a C library a file past 2 GiB is synced by its path and written through a `Pending`, which builds there with its `writer`. `writeback_bytes` starts no early writeback on a 32-bit target.
+- On 32-bit Linux without a C library a file past 2 GiB is synced by its path and written through a `Pending`. `writeback_bytes` starts no early writeback on a 32-bit target.
 - A replace on Windows that fails on a file system without the POSIX rename (FAT, some SMB servers) leaves a read-only target read-only.
 - `setTimes` gives a time the system's call cannot hold as the nearest one it can: on Windows the years 1601 to 30828, elsewhere what a `timespec` counts.
 
