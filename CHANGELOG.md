@@ -32,6 +32,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A lock with `Holder.pid_file` makes its holder file anew: a link at `<path>~pid.lock` is replaced, and the file it names is left as it was.
 - `lock` on Windows in a directory where this user may not create a file is `error.AccessDenied`, at once or when the wait runs out; `error.LockHeld` is for a lock that is there.
 - `remove` on Windows leaves an empty directory where it is and is `error.IsDir`, as on Linux. A link to a directory is removed.
+- `pruneTemps` removes temps on a file system whose directories do not say what an entry is (XFS without `ftype`, some network and FUSE mounts).
 
 ## [0.8.3] - 2026-12-22
 

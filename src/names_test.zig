@@ -890,6 +890,33 @@ test "pruneTemps lists a directory its caller opened without iteration" {
     _ = try tmp.dir.statFile(io, "keep", .{});
 }
 
+/// Lists every entry with no type, as a file system does that keeps none in
+/// its directories.
+const Untyped = shakedown.Layer(struct { unused: u8 = 0 }, .{ .dirRead = UntypedImpl.dirRead });
+const UntypedImpl = struct {
+    fn dirRead(userdata: ?*anyopaque, reader: *Io.Dir.Reader, entries: []Io.Dir.Entry) Io.Dir.Reader.Error!usize {
+        const n = try reader.read(Untyped.of(userdata).base, entries);
+        for (entries[0..n]) |*entry| entry.kind = .unknown;
+        return n;
+    }
+};
+
+test "pruneTemps asks what an entry is where the listing does not say" {
+    if (!is_tested_os) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    const io = testing.io;
+    try s.write(".aaaaaaaaaaaaaaaaaaaaaaaaaa", "x");
+    try s.write("keep", "x");
+    // A directory of such a name is not a temp of airlock's.
+    try s.dir().createDirPath(io, ".bbbbbbbbbbbbbbbbbbbbbbbbbb");
+    var untyped: Untyped = .init(io, .{});
+    try testing.expectEqual(@as(u32, 1), try airlock.pruneTemps(untyped.io(), s.dir(), ".", .{ .older_than = .zero }));
+    try testing.expectError(error.FileNotFound, s.dir().statFile(io, ".aaaaaaaaaaaaaaaaaaaaaaaaaa", .{}));
+    _ = try s.dir().statFile(io, "keep", .{});
+    (try s.dir().openDir(io, ".bbbbbbbbbbbbbbbbbbbbbbbbbb", .{})).close(io);
+}
+
 test "a hard link is a second name for the file, across directories, and never replaces one" {
     if (!is_tested_os) return error.SkipZigTest;
     var s: harness.Scratch = .init();

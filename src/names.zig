@@ -775,13 +775,19 @@ pub fn pruneTemps(io: Io, dir: Io.Dir, prefix: []const u8, options: PruneOptions
     defer sys.release(io, listing.handle);
     var it = listing.iterate();
     while (try it.next(io)) |entry| {
-        if (entry.kind != .file and entry.kind != .sym_link) continue;
+        switch (entry.kind) {
+            // A file system that keeps no types in its directories lists
+            // every entry as unknown: the stat below says what each is.
+            .file, .sym_link, .unknown => {},
+            else => continue,
+        }
         if (!Staged.isRandomName(entry.name, prefix)) continue;
         const stat = dir.statFile(io, entry.name, .{ .follow_symlinks = false }) catch |err| switch (err) {
             // Committed or pruned by someone else since the listing.
             error.FileNotFound => continue,
             else => |e| return e,
         };
+        if (stat.kind != .file and stat.kind != .sym_link) continue;
         if (Real.fromTimestamp(stat.mtime, .exact).saturatingDurationTo(now).compare(older_than) == .lt) continue;
         sys.unlink(io, dir.handle, entry.name) catch |err| switch (err) {
             error.FileNotFound => continue,
