@@ -75,9 +75,8 @@ Kept raw, each with one of the five reasons:
   their 96-bit nanoseconds. The arithmetic is capped by constants.
 - Counts (`Made.created`, the `pruneTemps` result, draw and retry counters,
   `Batch.len`): bounded by a path, a directory or a constant. No danger.
-- `Reached` is not wrapped in `own.MustUse`. Zig rejects a dropped result, so
-  ignoring one takes an explicit `_ =`; `MustUse` discharges in Debug only and
-  an omitted `deinit` escapes. Calls that can refuse are named
+- `Reached` is returned as it is. Zig rejects a dropped result, so ignoring one
+  takes an explicit `_ =`. Calls that can refuse are named
   (`commitOrRefuse`), so ignoring them is a design that removes the class.
 - Staged files, pendings and batches are not `own.Owned`. Everything they own
   is an OS handle whose release is `Io` work (`close`, `unlink`, cancel
