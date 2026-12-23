@@ -33,6 +33,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `lock` on Windows in a directory where this user may not create a file is `error.AccessDenied`, at once or when the wait runs out; `error.LockHeld` is for a lock that is there.
 - `remove` on Windows leaves an empty directory where it is and is `error.IsDir`, as on Linux. A link to a directory is removed.
 - `pruneTemps` removes temps on a file system whose directories do not say what an entry is (XFS without `ftype`, some network and FUSE mounts).
+- `Volume.of` answers on every Linux target: 32-bit ones, s390x and 64-bit PowerPC as x86_64 and aarch64.
 
 ## [0.8.3] - 2026-12-22
 

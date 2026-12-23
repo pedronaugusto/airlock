@@ -1391,10 +1391,30 @@ const LinuxStatfs = extern struct {
     }
 };
 
+/// The size of the kernel's `struct statfs64` on a 32-bit `arch`, which
+/// `fstatfs64` is told and refuses any other of. Two words, five 64-bit
+/// counts, the id and seven words are 84 bytes, and 88 where a 64-bit
+/// integer is aligned to eight, but on Arm, whose kernel packs the struct;
+/// MIPS has a struct of its own.
+fn linuxStatfs64Size(arch: std.Target.Cpu.Arch) usize {
+    return switch (arch) {
+        .x86, .arm, .armeb, .thumb, .thumbeb, .m68k, .arc, .arceb, .csky, .microblaze, .microblazeel, .or1k, .sh, .sheb => 84,
+        .mips, .mipsel, .mips64, .mips64el => 96,
+        else => 88,
+    };
+}
+
+comptime {
+    aegis.assert.invariant(linuxStatfs64Size(builtin.target.cpu.arch) <= @sizeOf(LinuxStatfs), "the kernel writes no more than LinuxStatfs holds");
+}
+
 fn linuxFstatfs(fd: posix.fd_t, buf: *LinuxStatfs) usize {
     const word: usize = @bitCast(@as(isize, fd)); // safe: a descriptor passes to the kernel as a word, its sign extended
     const address = @intFromPtr(buf); // safe: the kernel writes the buffer through its address
-    if (@hasField(linux.SYS, "fstatfs64")) return linux.syscall3(.fstatfs64, word, @sizeOf(LinuxStatfs), address);
+    // `fstatfs` on 32-bit targets has 32-bit counts, which a large volume
+    // overflows (`EOVERFLOW`), and some do not have it at all. The 64-bit
+    // targets that have both calls have one struct for them.
+    if (@sizeOf(usize) == 4 and @hasField(linux.SYS, "fstatfs64")) return linux.syscall3(.fstatfs64, word, linuxStatfs64Size(builtin.target.cpu.arch), address);
     return linux.syscall2(.fstatfs, word, address);
 }
 
@@ -2692,6 +2712,14 @@ fn cloneOutcome(e: posix.E) CloneError!Cloned {
         if (@hasField(posix.E, name) and e == @field(posix.E, name)) return .refused;
     }
     return openFileFailure(e);
+}
+
+test "fstatfs64 is told the size of the kernel's own struct" {
+    const Case = struct { std.Target.Cpu.Arch, usize };
+    // As the kernel's asm/statfs.h lays it out for each.
+    for ([_]Case{ .{ .x86, 84 }, .{ .arm, 84 }, .{ .riscv32, 88 }, .{ .powerpc, 88 }, .{ .mipsel, 96 } }) |case| {
+        try std.testing.expectEqual(case[1], linuxStatfs64Size(case[0]));
+    }
 }
 
 test "a mount key is the field the mount table prints for it" {
