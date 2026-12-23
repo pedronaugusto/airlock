@@ -249,24 +249,25 @@ publish, or `Batch.Options.blocking` for a batch. `writeFile` takes it under
 thread or allocation; constant default options compile directly to the raw
 call. No hook is stored in a pending or batch.
 
-`Blocking` holds a borrowed `context` and
-`run(io, context, function, argument)`. The adapter schedules
-`function(argument)` on its sync executor and waits for completion. It may
-return `Canceled` only if the job never started. Once started, it must finish
-and return success even if cancellation arrives, so a completed sync's error
-is preserved. Function and argument are borrowed stack storage and cannot be
-retained. Concurrent batches may call the adapter concurrently. Cancellation
-checks, fault interception, retries and fallback decisions stay on the
-calling task; only the raw sync runs elsewhere, and errno is read on that
-thread. Renames, opens, closes and identity calls stay on their existing path.
-Linux's optional early writeback initiates I/O without waiting and stays inline.
+`Blocking` is one function, `run(self, io, job)`, and every option takes a
+pointer to it. A runner with state of its own embeds its `Blocking` as a field
+and finds itself from `self` with `@fieldParentPtr`. `run` has `job.execute()`
+called on its sync executor and waits for it to return. It may return
+`Canceled` only if the job never started. Once started, it must finish and
+return success even if cancellation arrives, so a completed sync's error is
+preserved. The job is borrowed stack storage and cannot be retained.
+Concurrent batches may call `run` concurrently. Cancellation checks, fault
+interception, retries and fallback decisions stay on the calling task; only the
+raw sync runs elsewhere, and errno is read on that thread. Renames, opens,
+closes and identity calls stay on their existing path. Linux's optional early
+writeback initiates I/O without waiting and stays inline.
 
-The runtime owns the adapter. On a reactor runtime it is `reactor.syncLane`
-(`.blocking = .{ .run = reactor.syncLane }`), which runs each raw sync on the
-runtime's `sync` lane; airlock imports only std and aegis and has no dependency
-on reactor. For another executor, implement this small callback contract; every
-selected raw sync, including directory flushes, batch writeouts, barriers,
-fallbacks and fences, goes through it.
+The runtime owns the adapter, which must stay where it is while a call holds its
+pointer. On a reactor runtime its `run` has the job executed by
+`reactor.syncLane`, on the runtime's `sync` lane; airlock imports only std and
+aegis and has no dependency on reactor. For another executor, implement this
+small callback contract; every selected raw sync, including directory flushes,
+batch writeouts, barriers, fallbacks and fences, goes through it.
 
 ## Scope
 
