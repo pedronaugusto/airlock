@@ -53,6 +53,34 @@ test "a rename replaces, and a missing source is FileNotFound" {
     try testing.expectError(error.FileNotFound, airlock.rename(testing.io, s.dir(), "gone", s.dir(), "b", .{}));
 }
 
+test "a directory renamed under a name that ends in a separator syncs the directories that hold the names" {
+    if (!is_linux and !is_darwin) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    for ([_][]const u8{ "a/x", "b", "c" }) |name| try s.dir().createDirPath(testing.io, name);
+    const h = try Seam.create(testing.allocator, testing.io, .{});
+    defer h.destroy();
+    const io = h.io();
+    try testing.expectEqual(airlock.Reached.full, try airlock.rename(io, s.dir(), "a/x", s.dir(), "b/y/", .{}));
+    var opened: [2][]const u8 = undefined;
+    var n: usize = 0;
+    for (h.fio.trace().records()) |r| {
+        const f = r.event.foreign orelse continue;
+        if (f.call != @backingInt(seam.Call.open_dir)) continue;
+        opened[n] = r.event.subject.path.?;
+        n += 1;
+    }
+    try testing.expectEqual(@as(usize, 2), n);
+    try testing.expectEqualStrings("b", opened[0]);
+    try testing.expectEqualStrings("a", opened[1]);
+    try testing.expectEqual(@as(u32, 2), h.count(.sync_dir));
+    // The old name's directory is still there to sync, though the name is not.
+    try testing.expectEqual(airlock.Reached.full, try airlock.rename(io, s.dir(), "b/y/", s.dir(), "b/z", .{}));
+    try testing.expectEqual(airlock.Reached.full, try airlock.renamePreserve(io, s.dir(), "c/", s.dir(), "d//", .{}));
+    try s.dir().access(testing.io, "b/z", .{});
+    try s.dir().access(testing.io, "d", .{});
+}
+
 /// The call a rename that preserves makes first.
 const preserving: seam.Call = if (is_windows) .win_rename_ex else .rename_noreplace;
 

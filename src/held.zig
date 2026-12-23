@@ -25,11 +25,13 @@ pub const Parent = union(enum) {
     closed,
 
     /// The directory that holds `sub_path`: `root` itself, lent, or the
-    /// directory it names, opened.
+    /// directory it names, opened. Separators at its end, as a directory's
+    /// name may have, are not part of the name.
     pub fn open(io: Io, root: Io.Dir, sub_path: []const u8) sys.OpenDirError!Parent {
-        const base_start = paths.baseStart(sub_path);
+        const name = sub_path[0..@max(paths.trimmedEnd(sub_path), paths.rootEnd(sub_path))];
+        const base_start = paths.baseStart(name);
         if (base_start == 0) return .{ .lent = .of(root) };
-        return .{ .owned = .init(.{ .handle = try sys.openDir(io, root.handle, paths.parentPath(sub_path, base_start)) }) };
+        return .{ .owned = .init(.{ .handle = try sys.openDir(io, root.handle, paths.parentPath(name, base_start)) }) };
     }
 
     /// The directory, lent to the caller; null once it was let go.

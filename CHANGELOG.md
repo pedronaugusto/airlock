@@ -21,6 +21,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Batch.fence` holds in a batch over several volumes on macOS and Windows: each volume renamed on before the fence is flushed there. One barrier or flush was made, on the volume of the last directory alone. A batch on one volume makes the calls it made.
 - `Batch.commit` on a Windows file system that opens no directory for a flush publishes and is `.ordered`, as `Pending.commit` is. It was `error.PublishedNotDurable`.
 - `Batch.failure` after a cancel that landed while a commit waited for its concurrent syncs is the first entry of that group, with `error.Canceled`. It was null.
+- `rename` and `renamePreserve` of a directory whose name is given with a separator at its end (`b/y/`) sync the directory that holds the name. At the new name they synced the renamed directory itself, and at the old one the call was `error.PublishedNotDurable`.
 - `Pending.writer` called again first writes what the writer before it still held. Those bytes were left out of the file, and the commit succeeded.
 - A cancel while `Pending.commit` writes what the writer still held returns `error.Canceled` with the pending open and its bytes in the writer, to commit again. The temp was removed.
 
