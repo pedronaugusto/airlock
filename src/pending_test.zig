@@ -5,6 +5,7 @@ const builtin = @import("builtin");
 const testing = std.testing;
 const Io = std.Io;
 const airlock = @import("airlock.zig");
+const sys = @import("sys.zig");
 const harness = @import("testing/harness.zig");
 const seam = @import("airlock.testing");
 const Seam = seam.Seam;
@@ -493,7 +494,7 @@ test "the writer is flushed by commit, with writeback along the way on Linux" {
     try w.writeAll("abc");
     _ = try p.commit(h.io(), .{});
     try expectContents(&s, "log", "0123456789abc");
-    try testing.expectEqual(@as(u32, if (is_linux) 1 else 0), h.count(.writeback));
+    try testing.expectEqual(@as(u32, if (sys.has_writeback) 1 else 0), h.count(.writeback));
 }
 
 test "a second writer continues the first: what the first still held is written before it" {
@@ -567,7 +568,7 @@ test "a cancel as commit writes the buffered bytes leaves the pending open, and 
 }
 
 test "a writeback error is a failed sync at commit" {
-    if (!is_linux) return error.SkipZigTest;
+    if (!sys.has_writeback) return error.SkipZigTest;
     var s: harness.Scratch = .init();
     defer s.cleanup();
     const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{seam.always(.writeback, .IO)} });
@@ -580,6 +581,21 @@ test "a writeback error is a failed sync at commit" {
     try testing.expectError(error.InputOutput, p.commit(h.io(), .{}));
     try testing.expectEqual(airlock.Pending.State.poisoned, p.state());
     try expectNoTemps(&s);
+}
+
+test "on Linux a file past 2 GiB is written, published and synced by its path" {
+    // Elsewhere a hole may take the disk's space.
+    if (!is_linux) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    const io = testing.io;
+    const end: u64 = 3 << 30;
+    var p = try airlock.create(io, s.dir(), "big", .{});
+    defer p.discard(io);
+    try p.file().writePositionalAll(io, "end", end);
+    _ = try p.commit(io, .{});
+    try testing.expectEqual(end + 3, (try s.dir().statFile(io, "big", .{})).size);
+    try testing.expect((try airlock.syncPath(io, s.dir(), "big", .{})).atLeast(.data));
 }
 
 test "discard is idempotent and never unlinks after the publish" {

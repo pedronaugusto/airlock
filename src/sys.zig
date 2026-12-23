@@ -325,9 +325,15 @@ fn isPathOnlyC(io: Io, fd: posix.fd_t) Io.Cancelable!bool {
     }
 }
 
-/// Linux `sync_file_range(SYNC_FILE_RANGE_WRITE)`: start writeback early.
+/// Whether writeback can be started early: Linux, where a system call's
+/// argument holds a 64-bit offset. The 32-bit targets each split one in their
+/// own way.
+pub const has_writeback = is_linux and @hasField(linux.SYS, "sync_file_range") and @sizeOf(linux.syscall_arg_t) == @sizeOf(u64);
+
+/// Linux `sync_file_range(SYNC_FILE_RANGE_WRITE)`: start writeback early,
+/// where the system can.
 pub fn writeback(io: Io, fd: posix.fd_t, offset: u64, len: u64) Io.File.SyncError!void {
-    if (!is_linux or !@hasField(linux.SYS, "sync_file_range")) return;
+    if (!has_writeback) return;
     const e = switch (try retrying(io, .writeback, null, syncFileRange, .{ fd, offset, len })) {
         .code => |c| c,
         // Starting writeback promises nothing a crash keeps, so a simulated
@@ -402,10 +408,15 @@ pub fn release(io: Io, handle: Handle) void {
     closeRouted(io, handle);
 }
 
+/// `openat`, of a file of any size: a 32-bit Linux kernel refuses one past
+/// 2 GiB, and a write that takes one past it, unless the open says
+/// `O_LARGEFILE`.
 fn openatRaw(dir: posix.fd_t, path: [*:0]const u8, flags: posix.O, mode: posix.mode_t) if (raw_descriptors) usize else c_int {
-    if (raw_descriptors) return linux.openat(dir, path, flags, mode);
-    if (is_linux and posix.lfs64_abi) return std.c.openat64(dir, path, flags, mode);
-    return std.c.openat(dir, path, flags, mode);
+    var large = flags;
+    if (@hasField(posix.O, "LARGEFILE")) large.LARGEFILE = true;
+    if (raw_descriptors) return linux.openat(dir, path, large, mode);
+    if (is_linux and posix.lfs64_abi) return std.c.openat64(dir, path, large, mode);
+    return std.c.openat(dir, path, large, mode);
 }
 
 pub const OpenDirError = Io.Dir.OpenError || error{ InputOutput, NoSpaceLeft };

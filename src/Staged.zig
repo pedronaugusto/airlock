@@ -140,9 +140,9 @@ pub const CreateOptions = struct {
     mode: Mode = .inherit,
     /// Open the temp for reading as well.
     read: bool = false,
-    /// Linux only: start writeback (`sync_file_range`) every this many
-    /// bytes written through `writer`, so the final sync has little left to
-    /// do. 0 = off.
+    /// 64-bit Linux only: start writeback (`sync_file_range`) every this
+    /// many bytes written through `writer`, so the final sync has little
+    /// left to do. 0 = off.
     writeback_bytes: u32 = 0,
     /// Filled in with `left` when the pending cannot remove a name it made:
     /// its temp, after a create, a sync or a write that failed, at a publish
