@@ -302,6 +302,12 @@ test "a directory sync that fails after a rename that preserves is PublishedNotD
     try testing.expectEqualStrings("1", s.read("b", &buffer).?);
 }
 
+test "a seam over a simulation without a disk is refused, and nothing reaches the system" {
+    const sim = try shakedown.Sim.init(testing.allocator, .{ .fs = null, .watchdog = null });
+    defer sim.deinit();
+    try testing.expectError(error.SimulationWithoutDisk, Seam.create(testing.allocator, sim.io(), .{}));
+}
+
 test "remove syncs the directory that held the name, even while the file is open" {
     if (!is_tested_os) return error.SkipZigTest;
     var s: harness.Scratch = .init();

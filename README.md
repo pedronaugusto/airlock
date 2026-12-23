@@ -352,7 +352,9 @@ airlock's syncs and renames are raw calls that go past the `Io` they are
 given, so an `Io` double of your own never sees them. `airlock.testing` is the
 `Io` that does: a `Seam` over shakedown's `FaultIo`, where each of airlock's
 calls is a traced step, counted by `count` and `syncs`, failed by a `Plan` of
-airlock calls (`fail`, `always`), and reached by shakedown's `everyFault`.
+airlock calls (`fail`, `always`), and reached by shakedown's `everyFault`. Over a
+simulation (`Sim.io`) the seam makes them on its disk; without a seam airlock
+cannot know the `Io` is simulated, and calls the real system.
 Your build gets it from airlock's build.zig, on your shakedown. Under bay your tests
 link one shakedown and one aegis; without bay, pin the aegis release shakedown pins
 (shakedown's README says how):

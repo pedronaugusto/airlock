@@ -127,7 +127,9 @@ pub const Seam = struct {
         peak_descriptors: ?usize,
     };
 
-    /// A seam over a `FaultIo` of its own, on `base`.
+    /// A seam over a `FaultIo` of its own, on `base`. A simulation whose node
+    /// has no disk is `error.SimulationWithoutDisk`: there is nowhere to make
+    /// airlock's calls but the real system.
     pub fn create(gpa: std.mem.Allocator, base: Io, options: Options) !*Seam {
         var clock: ?*shakedown.Clock = null;
         var under = base;
@@ -148,8 +150,11 @@ pub const Seam = struct {
 
     /// A seam over a `FaultIo` someone else owns, as an `everyFault`
     /// `setUp` gets one; its `io.random` is that `FaultIo`'s, and
-    /// `Options.seed` and `Options.clock` are not read.
+    /// `Options.seed` and `Options.clock` are not read. A simulation without
+    /// a disk is refused, as `create` refuses it.
     pub fn over(gpa: std.mem.Allocator, fio: *shakedown.FaultIo, options: Options) !*Seam {
+        const disk = shakedown.Sim.fsOf(fio.base);
+        if (disk == null and shakedown.Sim.programsOf(fio.base) != null) return error.SimulationWithoutDisk;
         const s = try gpa.create(Seam);
         s.* = .{
             .gpa = gpa,
@@ -164,7 +169,7 @@ pub const Seam = struct {
         s.hook = .{ .ctx = s, .call = decide, .base = fio.io() };
         // A simulation's handles are not the system's: airlock's calls go
         // through the Io under the FaultIo, its syncs onto its disk.
-        if (shakedown.Sim.fsOf(fio.base)) |fs| s.hook.route = .{ .io = fio.base, .ctx = fs, .flush = simulatedFlush, .ownership = simulatedOwnership };
+        if (disk) |fs| s.hook.route = .{ .io = fio.base, .ctx = fs, .flush = simulatedFlush, .ownership = simulatedOwnership };
         s.hooked = .init(fio.io(), .{ .hook = &s.hook });
         return s;
     }
