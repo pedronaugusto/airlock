@@ -456,15 +456,17 @@ fn Run(comptime fallback: Fallback) type {
                 var group: Io.Group = .init;
                 var started: usize = 0;
                 var end = start;
+                var first = &all[start];
                 while (end < all.len and started < r.options.parallel) : (end += 1) {
                     const s = &all[end];
                     if (!isFileSlot(s)) continue;
+                    if (started == 0) first = s;
                     group.concurrent(r.io, writeoutDarwin, .{ r, s }) catch writeoutDarwin(r, s);
                     started += 1;
                 }
                 group.await(r.io) catch |err| {
                     group.cancel(r.io);
-                    return err;
+                    return r.fail(first, err);
                 };
                 for (all[start..end]) |*s| if (isFileSlot(s)) {
                     if (s.err) |err| return r.fail(s, err);
@@ -532,15 +534,17 @@ fn Run(comptime fallback: Fallback) type {
                 var group: Io.Group = .init;
                 var started: usize = 0;
                 var i = start;
+                var first = &all[start];
                 while (i < all.len and started < r.options.parallel) : (i += 1) {
                     const s = &all[i];
                     if (!selected(s)) continue;
+                    if (started == 0) first = s;
                     group.concurrent(r.io, step, .{ r, s }) catch step(r, s);
                     started += 1;
                 }
                 group.await(r.io) catch |err| {
                     group.cancel(r.io);
-                    return err;
+                    return r.fail(first, err);
                 };
                 start = i;
             }
