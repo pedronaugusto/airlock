@@ -145,8 +145,9 @@ pub const CreateOptions = struct {
     /// do. 0 = off.
     writeback_bytes: u32 = 0,
     /// Filled in with `left` when the pending cannot remove a name it made:
-    /// its temp, after a create, a sync or a write that failed or at
-    /// `discard`; the temp a no-replace publish by hard link leaves as a
+    /// its temp, after a create, a sync or a write that failed, at a publish
+    /// that found the name taken or at `discard`; the temp a no-replace
+    /// publish by hard link leaves as a
     /// second name for the file it published; a clone made beside the temp.
     /// Borrowed until the pending ends.
     diagnostics: ?*diagnostics_mod.Diagnostics = null,
@@ -804,26 +805,17 @@ fn renameWindows(p: *Staged, io: Io, options: CommitOptions) CommitError!Renamed
     }
 }
 
-/// The name was taken: remove the temp, then report as `publish` says.
+/// The name was taken: remove the temp, then report as `publish` says. A
+/// temp that cannot be removed is told to the diagnostics, as `discard`'s is.
 fn taken(p: *Staged, io: Io, publish: Publish) CommitError!Committed {
-    const failure = p.removeTakenTemp(io);
+    p.removeTemp(io);
     p.finish(io);
     if (publish == .create_new) {
         p.moveTo(.discarded);
-        try failure;
         return error.PathAlreadyExists;
     }
     p.moveTo(.kept);
-    try failure;
     return .{ .reached = .none, .kept = true };
-}
-
-fn removeTakenTemp(p: *Staged, io: Io) sys.UnlinkError!void {
-    if (is_windows) {
-        try sys.dispose(io, p.tempFile().handle, p.parent.dir().handle, p.tempName());
-        return;
-    }
-    try sys.unlink(io, p.parent.dir().handle, p.tempName());
 }
 
 /// Closes what is still open once the temp's part has ended: the temp

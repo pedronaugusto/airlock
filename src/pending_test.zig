@@ -144,6 +144,44 @@ test "create_new refuses a taken name and keep_existing keeps it" {
     try expectContents(&s, "new", "x");
 }
 
+test "a publish that finds the name taken removes its temp whatever the task is told, and says so when it cannot" {
+    if (!is_tested_os) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    try s.write("a", "first");
+    const removal: Call = if (is_windows) .dispose else .unlink;
+    const refusal: seam.Code = if (is_windows) .ACCESS_DENIED else .ACCES;
+    for ([_]airlock.Pending.Publish{ .create_new, .keep_existing }) |publish| {
+        const options: airlock.Pending.CommitOptions = .{ .level = .none, .publish = publish };
+        {
+            // A cancel at every call on the temp: none lands in its removal.
+            const h = try Seam.create(testing.allocator, testing.io, .{});
+            defer h.destroy();
+            const io = h.io();
+            var p = try airlock.create(io, s.dir(), "a", .{ .temp = .{ .exact = "a.lock" } });
+            defer p.discard(io);
+            try h.fio.setPlan(&.{.{ .at = .{ .nth = .{ .call = .foreign, .n = 1, .path = .{ .exact = "a.lock" } } }, .fault = .{ .fail = error.Canceled }, .times = 0 }});
+            if (publish == .create_new) {
+                try testing.expectError(error.PathAlreadyExists, p.commit(io, options));
+            } else try testing.expect((try p.commit(io, options)).kept);
+            try testing.expectEqual(@as(u32, 1), h.count(removal));
+            try testing.expectEqual(@as(usize, 1), (try s.entries("a")).count);
+        }
+        const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{seam.always(removal, refusal)} });
+        defer h.destroy();
+        const io = h.io();
+        var diagnostics: airlock.Diagnostics = .{};
+        var p = try airlock.create(io, s.dir(), "a", .{ .temp = .{ .exact = "a.lock" }, .diagnostics = &diagnostics });
+        defer p.discard(io);
+        if (publish == .create_new) {
+            try testing.expectError(error.PathAlreadyExists, p.commit(io, options));
+        } else try testing.expect((try p.commit(io, options)).kept);
+        try testing.expectEqual(@as(?airlock.LeftError, error.AccessDenied), diagnostics.left);
+        try s.dir().deleteFile(testing.io, "a.lock");
+    }
+    try expectContents(&s, "a", "first");
+}
+
 test "no-replace without the rename falls back to a link, then to a check without links" {
     if (is_windows or !is_tested_os) return error.SkipZigTest;
     var s: harness.Scratch = .init();
