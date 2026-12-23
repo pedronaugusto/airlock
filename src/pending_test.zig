@@ -525,6 +525,27 @@ test "a second writer continues the first: what the first still held is written 
     try expectNoTemps(&s);
 }
 
+test "a cancel as a second writer writes the first one's bytes is told to the task, and nothing is published" {
+    if (!is_tested_os) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    const h = try Seam.create(testing.allocator, testing.io, .{});
+    defer h.destroy();
+    const io = h.io();
+    try h.fio.setPlan(&.{.{ .at = .{ .nth = .{ .call = .file_write_streaming, .n = 1 } }, .fault = .{ .fail = error.Canceled } }});
+    var p = try airlock.create(io, s.dir(), "a", .{});
+    defer p.discard(io);
+    var first: [16]u8 = undefined;
+    var second: [16]u8 = undefined;
+    try p.writer(io, &first).writeAll("header");
+    const w = p.writer(io, &second);
+    try testing.expectError(error.Canceled, io.checkCancel());
+    try w.writeAll("body");
+    try testing.expectError(error.Canceled, p.commit(io, .{}));
+    try expectContents(&s, "a", null);
+    try expectNoTemps(&s);
+}
+
 test "a cancel as commit writes the buffered bytes leaves the pending open, and the next commit publishes them" {
     if (!is_tested_os) return error.SkipZigTest;
     var s: harness.Scratch = .init();
