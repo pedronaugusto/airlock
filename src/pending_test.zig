@@ -603,6 +603,21 @@ test "a replace keeps a private file private" {
     try expectContents(&s, "credentials", "new");
 }
 
+test "the temp of a private file is private from its create on" {
+    if (!is_linux and !is_darwin) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    try s.write("a", "old");
+    try s.dir().setFilePermissions(testing.io, "a", .fromMode(0o600), .{});
+    // The mode cannot be set, nor the temp removed: what is left is the
+    // temp as the create made it.
+    const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{ seam.always(.set_mode, .ACCES), seam.always(.unlink, .ACCES) } });
+    defer h.destroy();
+    try testing.expectError(error.AccessDenied, airlock.create(h.io(), s.dir(), "a", .{ .temp = .{ .exact = "a.new" } }));
+    const stat = try s.dir().statFile(testing.io, "a.new", .{});
+    try testing.expectEqual(@as(std.posix.mode_t, 0), stat.permissions.toMode() & 0o077);
+}
+
 test "a failed write through the writer poisons the pending" {
     if (!is_tested_os) return error.SkipZigTest;
     var s: harness.Scratch = .init();

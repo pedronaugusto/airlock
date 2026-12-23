@@ -15,6 +15,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `create` makes the temp of a replace with the permissions of the file it replaces, which it had set just after the create: a `0600` file's temp was open to others until then. A copy on macOS is not a clone where its source is open to its group or everyone and the copy is not, as the clone had the source's permissions for a moment.
 - `Batch.commit` at `.none` writes what a pending's `writer` still held before it publishes the file, and a write that fails there publishes nothing. The file was published without those bytes.
 - `Batch.commit` at `.ordered` on macOS and Windows orders every file it holds, not only its pendings: a file added by `addFile` or `addPath`, and one `keep_existing` kept, gets a barrier (a flush on Windows) on its volume, and a refused one is reported. Such a file was only written out, and the batch answered `.ordered`.
 - `Batch.fence` holds in a batch over several volumes on macOS and Windows: each volume renamed on before the fence is flushed there. One barrier or flush was made, on the volume of the last directory alone. A batch on one volume makes the calls it made.

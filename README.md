@@ -112,9 +112,9 @@ documentation to it.
 directory: a random name (a prefix and 128 random bits in lowercase base32) or
 an exact one, such as a git `.lock` file. A nested destination has its
 directory opened once and held, so the create, the rename and the directory
-sync all work relative to one handle. Permissions are set on the open handle:
-by default the temp takes those of the file it replaces, so replacing a `0600`
-file never leaves it readable by others. A write through `writer` that fails
+sync all work relative to one handle. By default the temp is created with the
+permissions of the file it replaces, so replacing a `0600` file never leaves it
+readable by others, not while it is written either. A write through `writer` that fails
 poisons the pending, since what reached the file is unknown. `commit` syncs the
 temp through the handle that wrote it, publishes it, and syncs the directory
 that received the name. A replace costs two flushes on
@@ -182,7 +182,9 @@ copy-on-write clone where the filesystem makes one (Linux `FICLONE`, Darwin
 `fclonefileat`), else through std's file writer, which copies in the kernel
 where it can; then committed, so nothing is under the name until the whole copy
 is. `Copied.by` says which it was, and `clone = .always` refuses a filesystem
-that cannot clone with nothing published. Copies made durable together are each
+that cannot clone with nothing published. A copy given narrower permissions than
+its source is not cloned on macOS, where the clone would have the source's for a
+moment. Copies made durable together are each
 a `create` and a `Pending.copyFrom`, added to one `Batch`; `copyFrom`'s `limit`
 copies a file's first bytes while a writer may still be appending to it.
 

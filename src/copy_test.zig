@@ -184,6 +184,24 @@ const seam = @import("airlock.testing");
 const Seam = seam.Seam;
 const is_linux = builtin.target.os.tag == .linux;
 
+test "on Darwin a source open to more than the copy is copied, not cloned" {
+    if (!is_darwin) return error.SkipZigTest;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try source(testing.io, tmp.dir, "src", 5000, 4);
+    const private: airlock.CopyOptions = .{ .mode = .{ .exact = .fromMode(0o600) } };
+    for ([_]std.posix.mode_t{ 0o644, 0o640, 0o620, 0o600 }) |mode| {
+        try tmp.dir.setFilePermissions(testing.io, "src", .fromMode(mode), .{});
+        const h = try Seam.create(testing.allocator, testing.io, .{});
+        defer h.destroy();
+        const copied = try airlock.copyFile(h.io(), tmp.dir, "src", tmp.dir, "dst", private);
+        try testing.expectEqual(if (mode == 0o600) airlock.By.clone else airlock.By.copy, copied.by);
+        try testing.expectEqual(@as(u32, if (mode == 0o600) 1 else 0), h.count(.clone));
+        try expectSame(testing.io, tmp.dir, "src", "dst");
+        try testing.expectEqual(0o600, (try tmp.dir.statFile(testing.io, "dst", .{})).permissions.toMode() & 0o777);
+    }
+}
+
 test "a refused clone is a copy, and a failed clone publishes nothing" {
     // Only where airlock asks for a clone; elsewhere it copies without asking.
     if (!is_linux and !is_darwin) return error.SkipZigTest;

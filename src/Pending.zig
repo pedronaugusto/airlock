@@ -192,7 +192,8 @@ pub const CopyFromOptions = struct {
 
 pub const CopyFromError = sys.CloneError || sys.RenameError || sys.SetModeError || Io.File.StatError || Io.File.Reader.Error || Io.File.Reader.SeekError || Io.File.Writer.Error || Io.File.Writer.WriteFileError || Io.File.Writer.SeekError || error{
     /// `clone = .always` where the filesystem cannot clone this file into
-    /// this temp. Nothing was written.
+    /// this temp, or, on Darwin, where the clone would be open to more
+    /// than the temp is. Nothing was written.
     CloneUnsupported,
     /// The source ended before `limit`.
     EndOfStream,
@@ -206,7 +207,9 @@ pub const CopyFromError = sys.CloneError || sys.RenameError || sys.SetModeError 
 /// keeps the permissions `create` gave it. The pending is then committed,
 /// or added to a `Batch`, as any other; a failure leaves it a temp for
 /// `discard`. On Darwin a clone needs a random temp (`Temp.random`, the
-/// default); an exact temp is copied. A temp written in place is copied.
+/// default); an exact temp is copied, and so is a source more may read or
+/// write than the temp, whose clone would have the source's permissions for
+/// a moment. A temp written in place is copied.
 pub fn copyFrom(p: *Pending, io: Io, src: Io.File, options: CopyFromOptions) CopyFromError!By {
     assert.invariant(options.limit == null or options.clone != .always, "Pending.copyFrom: a limit is a copy, never a clone");
     assert.invariant(p.staged.state == .open, "Pending.copyFrom: the temp is no longer open for writing");

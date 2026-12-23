@@ -126,11 +126,12 @@ pub const Temp = union(enum) {
 pub const Mode = union(enum) {
     /// The destination's current permissions, or the platform default for
     /// a new file (umask applies) if it does not exist. A replace never
-    /// widens who can read the file.
+    /// widens who can read the file: the temp is created with them.
     inherit,
     /// The platform default for a new file; umask applies.
     default,
-    /// Set on the open handle right after the create; umask does not apply.
+    /// The temp is created with these, and they are set on the open handle
+    /// right after; umask does not apply.
     exact: Io.File.Permissions,
 };
 
@@ -178,13 +179,18 @@ pub fn create(io: Io, dir: Io.Dir, dest_sub_path: []const u8, options: CreateOpt
         .diagnostics = options.diagnostics,
     };
     errdefer p.parent.close(io);
-    const create_mode: Io.File.Permissions = switch (options.mode) {
+    // Known before the create: a temp opened wider and narrowed after could
+    // be opened by others in between, and read through that descriptor since.
+    const mode: ?Io.File.Permissions = switch (options.mode) {
+        .default => null,
         .exact => |perm| perm,
-        else => .default_file,
+        // An exclusive create in place has no file to inherit from.
+        .inherit => if (options.temp == .in_place) null else try p.destinationMode(io),
     };
-    p.file = .init(.{ .handle = try p.createTemp(io, options, create_mode), .flags = .{ .nonblocking = false } });
+    p.file = .init(.{ .handle = try p.createTemp(io, options, mode orelse .default_file), .flags = .{ .nonblocking = false } });
     errdefer p.removeTemp(io);
-    try p.applyMode(io, options.mode);
+    // The create applied the umask; this does not.
+    if (mode) |perm| try sys.setMode(io, p.tempFile().handle, perm);
     // Its owners bound to `p` as the create used them.
     return p.move();
 }
@@ -318,20 +324,15 @@ pub fn isRandomName(name: []const u8, prefix: []const u8) bool {
     return true;
 }
 
-fn applyMode(p: *Staged, io: Io, mode: Mode) CreateError!void {
-    switch (mode) {
-        .default => {},
-        .exact => |perm| try sys.setMode(io, p.tempFile().handle, perm),
-        .inherit => {
-            // An exclusive create in place had no file to inherit from.
-            if (p.in_place) return;
-            const stat = p.parent.dir().statFile(io, p.baseName(), .{}) catch |err| switch (err) {
-                error.FileNotFound => return,
-                else => |e| return e,
-            };
-            try sys.setMode(io, p.tempFile().handle, stat.permissions);
-        },
-    }
+/// The permissions of the file at the destination, or null if there is none.
+fn destinationMode(p: *Staged, io: Io) CreateError!?Io.File.Permissions {
+    const stat = p.parent.dir().statFile(io, p.baseName(), .{}) catch |err| switch (err) {
+        error.FileNotFound => return null,
+        else => |e| return e,
+    };
+    if (!Io.File.Permissions.has_executable_bit) return stat.permissions;
+    // Without the file's kind, which std's stat leaves in.
+    return .fromMode(stat.permissions.toMode() & 0o7777);
 }
 
 /// The temp's name in the destination's directory.
@@ -635,12 +636,17 @@ pub fn canClone(p: *const Staged) bool {
 /// the temp's own descriptor. Darwin clones under a new random name beside
 /// it (`fclonefileat` makes its own file, with the source's permissions),
 /// renames the clone over the empty temp, which keeps its name, and gives
-/// it the temp's permissions. A refusal changes nothing; a failure leaves
-/// the temp a temp, for `discard` to remove.
+/// it the temp's permissions. A source that others than its owner may read
+/// or write where they may not the temp is refused there, since the clone
+/// has its permissions until then. A refusal changes nothing; a failure
+/// leaves the temp a temp, for `discard` to remove.
 pub fn cloneFrom(p: *Staged, io: Io, src: sys.Handle) (sys.CloneError || sys.RenameError || sys.SetModeError || Io.File.StatError)!sys.Cloned {
     assert.invariant(p.state == .open and p.writer_state == null and p.canClone(), "Staged.cloneFrom: the temp is open, unwritten and can be a clone");
     if (!is_darwin) return sys.cloneInto(io, p.tempFile().handle, src);
     const mode = (try p.tempFile().stat(io)).permissions;
+    const from: Io.File = .{ .handle = src, .flags = .{ .nonblocking = false } };
+    const others = 0o066; // the group's and everyone's read and write bits
+    if ((try from.stat(io)).permissions.toMode() & others & ~mode.toMode() != 0) return .refused;
     const prefix = p.tempName()[0 .. p.temp.len() - random_len];
     var draws: u32 = 0;
     const drawn = while (true) {
