@@ -25,6 +25,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `symLink` on Windows removes the name it made when the link cannot be, as for a user without the right to create links (`error.PermissionDenied`), and says in `Diagnostics.left` when it could not. An empty temp file or directory stayed behind each time.
 - A NUL in a name or in a link's target is `error.BadPathName` from every call that takes one, on macOS, Linux and the BSDs, and in a link's target on Windows. A build with safety checks stopped there, and one without acted on the name before the NUL.
 - `resolve` and `makePath` on Windows enter a directory the user may only read, as on every other system. It was `error.AccessDenied`: each directory was opened with the right to add files to it, which only its sync needs.
+- `resolve` returns `error.Canceled` for a cancel that lands while it asks whether a link is where a directory should be. It was `error.NotDir`, and the task was not told.
 - `Pending.writer` called again first writes what the writer before it still held. Those bytes were left out of the file, and the commit succeeded.
 - A cancel while `Pending.commit` writes what the writer still held returns `error.Canceled` with the pending open and its bytes in the writer, to commit again. The temp was removed.
 

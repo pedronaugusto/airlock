@@ -772,9 +772,11 @@ pub fn openDirNoFollow(io: Io, dir: Handle, name: []const u8) OpenDirNoFollowErr
         // it changes only which refusal is reported.
         error.NotDir => if (statPath(io, dir, name, false)) |full|
             (if (full.kind == .sym_link) error.IsLink else error.NotDir)
-        else |_|
-            // Not asked: it is not a directory either way.
-            error.NotDir,
+        else |asked| switch (asked) {
+            error.Canceled => error.Canceled,
+            // Not known: it is not a directory either way.
+            else => error.NotDir,
+        },
         else => |e| e,
     };
 }

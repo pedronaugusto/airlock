@@ -934,6 +934,17 @@ test "a path from untrusted input resolves beneath its root, its missing directo
     try testing.expectError(error.NotDir, airlock.resolve(io, s.dir(), .init("a/b/c.txt/d"), .{ .create = .{} }));
 }
 
+test "a cancel while resolve asks what is in a directory's place is told to the task" {
+    if (!is_linux and !is_darwin) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    try s.write("f", "1");
+    const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{.{ .at = .{ .nth = .{ .call = .stat, .n = 1 } }, .fault = .canceled }} });
+    defer h.destroy();
+    try testing.expectError(error.Canceled, airlock.resolve(h.io(), s.dir(), .init("f/x"), .{}));
+    try testing.expectError(error.NotDir, airlock.resolve(h.io(), s.dir(), .init("f/x"), .{}));
+}
+
 test "a path that leaves its root is refused, by its text or by a link in it, and says where" {
     // On every platform: a path's staying beneath its root asks no platform's
     // durability rows, the BSDs' among them.
