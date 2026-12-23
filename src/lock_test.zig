@@ -158,6 +158,25 @@ test "a holder file a crash left is this lock's to replace or remove" {
     try testing.expectEqual(sys.processId(), (try airlock.lockHolder(io, tmp.dir, "ORIG_HEAD")).?.pid.?);
 }
 
+test "a link at the holder file's name is replaced, and what it names is left as it was" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "other", .data = "kept\n" });
+    tmp.dir.symLink(io, "other", "HEAD~pid.lock", .{}) catch |err| switch (err) {
+        // Windows without the right to make links.
+        error.PermissionDenied, error.AccessDenied => return error.SkipZigTest,
+        else => |e| return e,
+    };
+    var lock = try airlock.lock(io, tmp.dir, "HEAD", .{ .holder = .pid_file });
+    defer lock.release(io);
+    try testing.expect(lock.holder == .recorded);
+    var buffer: [64]u8 = undefined;
+    try testing.expectEqualStrings("kept\n", contents(io, tmp.dir, "other", &buffer).?);
+    try testing.expectEqual(Io.File.Kind.file, (try tmp.dir.statFile(io, "HEAD~pid.lock", .{ .follow_symlinks = false })).kind);
+    try testing.expectEqual(sys.processId(), (try airlock.lockHolder(io, tmp.dir, "HEAD")).?.pid.?);
+}
+
 test "the backoff is git's: squares to a second, a quarter either way" {
     const backoff = airlock.Lock.backoff;
     try testing.expectEqual(1, backoff(0, 0));

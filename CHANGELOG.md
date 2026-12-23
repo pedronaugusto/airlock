@@ -29,6 +29,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A commit at `create_new` or `keep_existing` that finds the name taken removes its temp whatever the task is told, and with a `Lock` its lock file. A temp that cannot be removed is in `Diagnostics.left`, and the commit is `error.PathAlreadyExists` or `kept` all the same.
 - `Pending.writer` called again first writes what the writer before it still holds.
 - A cancel while `Pending.commit` writes what the writer still holds returns `error.Canceled` with the pending open and its bytes in the writer, to commit again.
+- A lock with `Holder.pid_file` makes its holder file anew: a link at `<path>~pid.lock` is replaced, and the file it names is left as it was.
 
 ## [0.8.3] - 2026-12-22
 

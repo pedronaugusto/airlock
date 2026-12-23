@@ -214,16 +214,17 @@ fn markAs(l: *Lock, io: Io, holder: Holder) HolderError!Marked {
         .pid_file => return error.NameTooLong,
     };
     const name = holder_name.constItems();
+    const parent = staged.parent.dir();
+    // What is at the name goes, a link itself and never what it names, so
+    // the file written below is one this lock made.
+    parent.deleteFile(io, name) catch |err| switch (err) {
+        error.FileNotFound => {},
+        else => |e| return e,
+    };
     switch (holder) {
-        .none => {
-            staged.parent.dir().deleteFile(io, name) catch |err| switch (err) {
-                error.FileNotFound => {},
-                else => |e| return e,
-            };
-            return .none;
-        },
+        .none => return .none,
         .pid_file => {
-            const f = try staged.parent.dir().createFile(io, name, .{ .truncate = true });
+            const f = try parent.createFile(io, name, .{ .exclusive = true });
             defer f.close(io);
             var text: HolderLine = undefined;
             try f.writePositionalAll(io, holderLine(&text, sys.processId()), 0);
