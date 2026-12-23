@@ -768,6 +768,23 @@ test "symLink leaves nothing behind when the rename fails" {
     try testing.expectEqual(@as(usize, 0), (try s.entries(".")).count);
 }
 
+test "on Windows a link that cannot be made leaves nothing behind, a file link or a directory link" {
+    if (!is_windows) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    // A target too long to be put in a link, which std finds once it has
+    // made the name; the right to make links is not needed to get there.
+    const target = "C:\\" ++ @as([32763]u8, @splat('a'));
+    for ([_]@FieldType(airlock.SymLinkOptions, "target_kind"){ .file, .directory }) |kind| {
+        var diagnostics: airlock.Diagnostics = .{};
+        if (airlock.symLink(testing.io, s.dir(), target, "current", .{ .target_kind = kind, .diagnostics = &diagnostics })) |_| {
+            return error.TestUnexpectedLink;
+        } else |_| {}
+        try testing.expectEqual(@as(usize, 0), (try s.entries(".")).count);
+        try testing.expectEqual(@as(?airlock.LeftError, null), diagnostics.left);
+    }
+}
+
 test "symLink tells its diagnostics of a temp link it made and could not remove" {
     if (is_windows or !is_tested_os) return error.SkipZigTest;
     var s: harness.Scratch = .init();

@@ -22,6 +22,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Batch.commit` on a Windows file system that opens no directory for a flush publishes and is `.ordered`, as `Pending.commit` is. It was `error.PublishedNotDurable`.
 - `Batch.failure` after a cancel that landed while a commit waited for its concurrent syncs is the first entry of that group, with `error.Canceled`. It was null.
 - `rename` and `renamePreserve` of a directory whose name is given with a separator at its end (`b/y/`) sync the directory that holds the name. At the new name they synced the renamed directory itself, and at the old one the call was `error.PublishedNotDurable`.
+- `symLink` on Windows removes the name it made when the link cannot be, as for a user without the right to create links (`error.PermissionDenied`), and says in `Diagnostics.left` when it could not. An empty temp file or directory stayed behind each time.
 - `Pending.writer` called again first writes what the writer before it still held. Those bytes were left out of the file, and the commit succeeded.
 - A cancel while `Pending.commit` writes what the writer still held returns `error.Canceled` with the pending open and its bytes in the writer, to commit again. The temp was removed.
 
