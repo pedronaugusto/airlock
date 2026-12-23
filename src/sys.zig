@@ -1684,7 +1684,10 @@ fn ntCreate(
 }
 
 /// A directory opened relative to `root` (`sub_path` empty: `root` itself
-/// again), with the rights a flush and relative opens need.
+/// again): with the right to add a file, which a flush needs, for
+/// `flush_only`, else with the rights to read it alone, which are enough to
+/// name things relative to it. An open is refused whole for one right the
+/// user does not have, and a directory only read is no less a parent.
 pub fn openDirWindows(io: Io, root: windows.HANDLE, sub_path: []const u8, flush_only: bool) OpenDirError!windows.HANDLE {
     return openDirContended(io, root, sub_path, flush_only) catch |err| switch (err) {
         error.Contended => error.AccessDenied,
@@ -1700,7 +1703,7 @@ pub fn openDirContended(io: Io, root: windows.HANDLE, sub_path: []const u8, flus
         .STANDARD = .{ .SYNCHRONIZE = true },
         .SPECIFIC = .{ .FILE_DIRECTORY = .{
             .LIST = !flush_only,
-            .ADD_FILE = true,
+            .ADD_FILE = flush_only,
             .TRAVERSE = !flush_only,
             .READ_ATTRIBUTES = true,
         } },
@@ -1743,7 +1746,7 @@ fn openDirFailureNt(status: windows.NTSTATUS) OpenDirError {
 fn openDirNoFollowWindows(io: Io, root: windows.HANDLE, name: []const u8) OpenDirNoFollowError!windows.HANDLE {
     const access: windows.ACCESS_MASK = .{
         .STANDARD = .{ .SYNCHRONIZE = true },
-        .SPECIFIC = .{ .FILE_DIRECTORY = .{ .LIST = true, .ADD_FILE = true, .TRAVERSE = true, .READ_ATTRIBUTES = true } },
+        .SPECIFIC = .{ .FILE_DIRECTORY = .{ .LIST = true, .TRAVERSE = true, .READ_ATTRIBUTES = true } },
     };
     var handle: windows.HANDLE = windows.INVALID_HANDLE_VALUE;
     const status = switch (try retryingNt(io, .open_dir, name, ntCreate, .{
@@ -2503,6 +2506,26 @@ pub fn volumeName(io: Io, handle: windows.HANDLE) StatIdError!DeviceId {
     }
     const chars = @min(buf.len / 2, buf.name.len);
     return .fromRaw(std.hash.Wyhash.hash(0, std.mem.sliceAsBytes(buf.name[0..chars])));
+}
+
+test "on Windows a directory is opened with the right to add a file only for a flush" {
+    if (!is_windows) return error.SkipZigTest;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "sub");
+    const root = tmp.dir.handle;
+    const opened = [_]Handle{
+        try openDirWindows(io, root, "sub", true),
+        try openDirWindows(io, root, "sub", false),
+        try openDirNoFollow(io, root, "sub"),
+    };
+    defer for (opened) |handle| release(io, handle);
+    for (opened, [_]bool{ true, false, false }) |handle, adds| {
+        var granted: windows.FILE.ACCESS_INFORMATION = .{ .AccessFlags = .{} };
+        try std.testing.expectEqual(windows.NTSTATUS.SUCCESS, ntQueryInfo(handle, std.mem.asBytes(&granted), .Access));
+        try std.testing.expectEqual(adds, granted.AccessFlags.SPECIFIC.FILE_DIRECTORY.ADD_FILE);
+    }
 }
 
 test "blocking hook captures Darwin errno before leaving its worker" {
