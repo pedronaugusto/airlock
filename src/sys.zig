@@ -86,6 +86,13 @@ fn closeThrough(io: Io, handle: Handle) void {
     file.close(io);
 }
 
+/// `path` as a POSIX call takes it. A NUL would end it there, naming
+/// something else, so one in it is `error.BadPathName`, as std's `Io` has it.
+fn posixPath(path: []const u8) Io.Dir.PathNameError![posix.PATH_MAX - 1:0]u8 {
+    if (std.mem.findScalar(u8, path, 0) != null) return error.BadPathName;
+    return posix.toPosixPath(path);
+}
+
 pub const Handle = if (is_windows) windows.HANDLE else posix.fd_t;
 
 /// The filesystem cannot be asked for this call. Internal: callers turn it
@@ -408,7 +415,7 @@ pub const OpenDirError = Io.Dir.OpenError || error{ InputOutput, NoSpaceLeft };
 /// a route, opened for iteration, as the system call's handle is.
 pub fn openDir(io: Io, dir: Handle, sub_path: []const u8) OpenDirError!Handle {
     if (is_windows) return openDirWindows(io, dir, sub_path, false);
-    const path = try posix.toPosixPath(sub_path);
+    const path = try posixPath(sub_path);
     var flags: posix.O = .{ .ACCMODE = .RDONLY, .CLOEXEC = true };
     flags.DIRECTORY = true;
     while (true) {
@@ -456,7 +463,7 @@ pub const OpenFileError = Io.File.OpenError || error{InputOutput};
 /// cleared for the open and put back).
 pub fn openFile(io: Io, dir: Handle, sub_path: []const u8) OpenFileError!Handle {
     if (is_windows) return openFileWindows(io, dir, sub_path, .sync);
-    const path = try posix.toPosixPath(sub_path);
+    const path = try posixPath(sub_path);
     const flags: posix.O = .{ .ACCMODE = .RDONLY, .CLOEXEC = true };
     while (true) {
         try io.checkCancel();
@@ -510,7 +517,7 @@ pub const CreateTempError = OpenFileError || error{Busy};
 /// delete access held, so a scanner can never block the rename.
 pub fn createTemp(io: Io, dir: Handle, name: []const u8, mode: Io.File.Permissions, read: bool) CreateTempError!Handle {
     if (is_windows) return createTempWindows(io, dir, name, read);
-    const path = try posix.toPosixPath(name);
+    const path = try posixPath(name);
     var flags: posix.O = .{ .ACCMODE = if (read) .RDWR else .WRONLY, .CLOEXEC = true };
     flags.CREAT = true;
     flags.EXCL = true;
@@ -577,8 +584,8 @@ fn renameatRaw(old_dir: posix.fd_t, old: [*:0]const u8, new_dir: posix.fd_t, new
 
 /// `renameat`: replaces `new` if it exists.
 pub fn rename(io: Io, old_dir: Handle, old: []const u8, new_dir: Handle, new: []const u8) RenameError!void {
-    const old_z = try posix.toPosixPath(old);
-    const new_z = try posix.toPosixPath(new);
+    const old_z = try posixPath(old);
+    const new_z = try posixPath(new);
     const e = switch (try retrying(io, .rename, new, renameatRaw, .{ old_dir, &old_z, new_dir, &new_z })) {
         .code => |c| c,
         .route => |route| return dirOf(old_dir).rename(old, dirOf(new_dir), new, route.io),
@@ -619,8 +626,8 @@ fn renameNoReplaceRaw(old_dir: posix.fd_t, old: [*:0]const u8, new_dir: posix.fd
 /// `error.Refused` where the filesystem has no such rename.
 pub fn renameNoReplace(io: Io, old_dir: Handle, old: []const u8, new_dir: Handle, new: []const u8) (RenameError || Refused || error{AlreadyExists})!void {
     if (!is_linux and !is_darwin) return error.Refused;
-    const old_z = try posix.toPosixPath(old);
-    const new_z = try posix.toPosixPath(new);
+    const old_z = try posixPath(old);
+    const new_z = try posixPath(new);
     const e = switch (try retrying(io, .rename_noreplace, new, renameNoReplaceRaw, .{ old_dir, &old_z, new_dir, &new_z })) {
         .code => |c| c,
         .route => |route| return renamePreserveRouted(route, old_dir, old, new_dir, new),
@@ -655,8 +662,8 @@ pub const LinkError = RenameError || Refused || error{AlreadyExists};
 /// `FileLinkInformation` on the file itself, a link not followed.
 pub fn link(io: Io, old_dir: Handle, old: []const u8, new_dir: Handle, new: []const u8) LinkError!void {
     if (is_windows) return linkWindows(io, old_dir, old, new_dir, new);
-    const old_z = try posix.toPosixPath(old);
-    const new_z = try posix.toPosixPath(new);
+    const old_z = try posixPath(old);
+    const new_z = try posixPath(new);
     const e = switch (try retrying(io, .link, new, linkatRaw, .{ old_dir, &old_z, new_dir, &new_z })) {
         .code => |c| c,
         .route => |route| return linkRouted(route, old_dir, old, new_dir, new),
@@ -724,7 +731,7 @@ fn unlinkatRaw(dir: posix.fd_t, path: [*:0]const u8) if (is_linux) usize else c_
 /// `unlinkat` of a file.
 pub fn unlink(io: Io, dir: Handle, name: []const u8) UnlinkError!void {
     if (is_windows) return unlinkWindows(io, dir, name);
-    const path = try posix.toPosixPath(name);
+    const path = try posixPath(name);
     const e = switch (try retrying(io, .unlink, name, unlinkatRaw, .{ dir, &path })) {
         .code => |c| c,
         .route => |route| return dirOf(dir).deleteFile(route.io, name),
@@ -773,7 +780,7 @@ pub fn openDirNoFollow(io: Io, dir: Handle, name: []const u8) OpenDirNoFollowErr
 }
 
 fn openDirNoFollowPosix(io: Io, dir: Handle, name: []const u8) OpenDirNoFollowError!Handle {
-    const path = try posix.toPosixPath(name);
+    const path = try posixPath(name);
     var flags: posix.O = .{ .ACCMODE = .RDONLY, .CLOEXEC = true };
     flags.DIRECTORY = true;
     flags.NOFOLLOW = true;
@@ -819,7 +826,7 @@ fn mkdiratRaw(dir: posix.fd_t, path: [*:0]const u8, mode: posix.mode_t) if (is_l
 /// `mkdirat(name, 0777)`: umask applies. Windows creates it by name.
 pub fn makeDir(io: Io, dir: Handle, name: []const u8) MakeDirError!void {
     if (is_windows) return makeDirWindows(io, dir, name);
-    const path = try posix.toPosixPath(name);
+    const path = try posixPath(name);
     const e = switch (try retrying(io, .make_dir, name, mkdiratRaw, .{ dir, &path, 0o777 })) {
         .code => |c| c,
         .route => |route| return dirOf(dir).createDir(route.io, name, .default_dir),
@@ -860,8 +867,8 @@ fn symlinkatRaw(target: [*:0]const u8, dir: posix.fd_t, path: [*:0]const u8) if 
 /// `error.PermissionDenied`.
 pub fn symLink(io: Io, target: []const u8, dir: Handle, name: []const u8, kind: LinkKind) SymLinkError!void {
     if (is_windows) return symLinkWindows(io, target, dir, name, kind);
-    const target_z = try posix.toPosixPath(target);
-    const path = try posix.toPosixPath(name);
+    const target_z = try posixPath(target);
+    const path = try posixPath(name);
     const e = switch (try retrying(io, .symlink, name, symlinkatRaw, .{ &target_z, dir, &path })) {
         .code => |c| c,
         .route => |route| return dirOf(dir).symLink(route.io, target, name, .{}),
@@ -975,7 +982,7 @@ fn statFailure(e: posix.E) StatIdError {
 /// opening it, so a socket has one too.
 pub fn statIdPath(io: Io, dir: Handle, sub_path: []const u8, follow: bool) StatPathError!Id {
     if (is_windows) return statIdPathWindows(io, dir, sub_path, follow);
-    const path = try posix.toPosixPath(sub_path);
+    const path = try posixPath(sub_path);
     if (is_linux) {
         var buf = std.mem.zeroes(linux.Statx);
         const flags: u32 = if (follow) 0 else linux.AT.SYMLINK_NOFOLLOW;
@@ -1119,7 +1126,7 @@ fn routedFull(route: *const Route, stat: Io.File.Stat) Full {
 /// platform tells them apart.
 pub fn statPath(io: Io, dir: Handle, sub_path: []const u8, follow: bool) StatPathError!Full {
     if (is_windows) return statPathWindows(io, dir, sub_path, follow);
-    const path = try posix.toPosixPath(sub_path);
+    const path = try posixPath(sub_path);
     if (is_linux) {
         var buf = std.mem.zeroes(linux.Statx);
         const flags: u32 = if (follow) 0 else linux.AT.SYMLINK_NOFOLLOW;
@@ -1767,6 +1774,9 @@ fn openDirNoFollowWindows(io: Io, root: windows.HANDLE, name: []const u8) OpenDi
 }
 
 fn symLinkWindows(io: Io, target: []const u8, root: windows.HANDLE, name: []const u8, kind: LinkKind) SymLinkError!void {
+    // The target is written into the link as it is: nothing else would
+    // refuse a NUL in it.
+    if (std.mem.findScalar(u8, target, 0) != null) return error.BadPathName;
     const flags: Io.Dir.SymLinkFlags = .{ .is_directory = kind == .directory };
     while (true) {
         try io.checkCancel();
@@ -2004,7 +2014,7 @@ pub const SetTimesError = OpenFileError || Io.Dir.SetTimestampsError;
 /// The times of what `sub_path` names relative to `dir`, a link's own and never its target's.
 pub fn setTimes(io: Io, dir: Handle, sub_path: []const u8, options: Io.File.SetTimestampsOptions) SetTimesError!void {
     if (is_windows) return setTimesWindows(io, dir, sub_path, options);
-    const path = try posix.toPosixPath(sub_path);
+    const path = try posixPath(sub_path);
     const times = [2]posix.timespec{ Io.Threaded.setTimestampToPosix(options.access_timestamp), Io.Threaded.setTimestampToPosix(options.modify_timestamp) };
     // Raw, as std's call reports a missing name as `Unexpected`.
     const code = switch (try retrying(io, .set_mode, sub_path, posix.system.utimensat, .{ dir, &path, &times, posix.AT.SYMLINK_NOFOLLOW })) {
@@ -2552,7 +2562,7 @@ const ficlone: u32 = 0x40049409;
 /// owner. Elsewhere, and through a route, refused.
 pub fn cloneAt(io: Io, src: Handle, dir: Handle, name: []const u8) CloneError!Cloned {
     if (!is_darwin) return .refused;
-    const path = try posix.toPosixPath(name);
+    const path = try posixPath(name);
     const e = switch (try retrying(io, .clone, name, fclonefileat, .{ src, dir, &path, clone_nofollow | clone_noownercopy })) {
         .code => |c| c,
         .route => return .refused,

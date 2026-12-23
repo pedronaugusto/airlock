@@ -758,6 +758,42 @@ test "setTimes sets a directory's times and a link's own, never its target's" {
     try testing.expectError(error.FileNotFound, airlock.setTimes(io, s.dir(), "absent", .{ .modify_timestamp = .now }));
 }
 
+test "a link's target with a NUL in it is BadPathName, and nothing is made" {
+    if (!is_tested_os) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    const h = try Seam.create(testing.allocator, testing.io, .{});
+    defer h.destroy();
+    try testing.expectError(error.BadPathName, airlock.symLink(h.io(), s.dir(), "safe\x00other", "l", .{}));
+    try testing.expectEqual(@as(u32, 0), h.count(.symlink));
+    try testing.expectEqual(@as(usize, 0), (try s.entries(".")).count);
+}
+
+test "a name with a NUL in it is BadPathName, never the name before it" {
+    if (is_windows or !is_tested_os) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    const io = testing.io;
+    const dir = s.dir();
+    try s.write("a", "1");
+    const bad = "a\x00b";
+    try testing.expectError(error.BadPathName, airlock.stat(io, dir, bad, .{}));
+    try testing.expectError(error.BadPathName, airlock.FileId.ofPath(io, dir, bad, .{}));
+    try testing.expectError(error.BadPathName, airlock.syncPath(io, dir, bad, .{}));
+    try testing.expectError(error.BadPathName, airlock.remove(io, dir, bad, .{}));
+    try testing.expectError(error.BadPathName, airlock.rename(io, dir, bad, dir, "c", .{}));
+    try testing.expectError(error.BadPathName, airlock.rename(io, dir, "a", dir, "c\x00d", .{}));
+    try testing.expectError(error.BadPathName, airlock.renamePreserve(io, dir, "a", dir, "c\x00d", .{}));
+    try testing.expectError(error.BadPathName, airlock.hardLink(io, dir, "a", dir, "c\x00d"));
+    try testing.expectError(error.BadPathName, airlock.symLink(io, dir, "a", "c\x00d", .{}));
+    try testing.expectError(error.BadPathName, airlock.makePath(io, dir, "c\x00d", .{}));
+    try testing.expectError(error.BadPathName, airlock.setTimes(io, dir, bad, .{ .modify_timestamp = .now }));
+    // The file alone is there, under its name.
+    var buffer: [4]u8 = undefined;
+    try testing.expectEqualStrings("1", s.read("a", &buffer).?);
+    try testing.expectEqual(@as(usize, 1), (try s.entries(".")).count);
+}
+
 test "symLink leaves nothing behind when the rename fails" {
     if (is_windows or !is_tested_os) return error.SkipZigTest;
     var s: harness.Scratch = .init();
