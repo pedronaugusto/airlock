@@ -27,6 +27,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Two syncs of one read-only file at once on Windows, by `Batch.commit` or `syncPath`, are both made. One of them could be `error.AccessDenied`.
 - A `busy_deadline` of `std.Io.Duration.max` on Windows retries for as long as it takes. It overflowed: a panic in a safe build, no retry in the others.
 - A cancel an `airlock.testing` plan puts at a temp's `close` over a simulation closes the simulated file. It was closed on the real system, where the number is no descriptor of the program's.
+- `airlock.testing`'s `Seam.reopen` lets the task standing at the gate go, as it says, and unsets both of the gate's events for the next one. It opened the gate and left the task standing.
 - `Batch.failure` after a cancel that lands while a commit waits for its concurrent syncs is the first entry of that group, with `error.Canceled`.
 - `rename` and `renamePreserve` of a directory whose name is given with a separator at its end (`b/y/`) sync the directory that holds the name.
 - `symLink` on Windows removes the name it made when the link cannot be, as for a user without the right to create links (`error.PermissionDenied`), and says in `Diagnostics.left` when it could not.

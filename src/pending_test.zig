@@ -799,6 +799,35 @@ test "a gate stands a task at the first create of a name until the test lets it 
     again.discard(h.io());
 }
 
+test "a gate opened again lets its task go and stands the next one that comes" {
+    if (!is_tested_os) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    var reached: Io.Event = .unset;
+    var release: Io.Event = .unset;
+    const h = try Seam.create(testing.allocator, testing.io, .{ .gate = .{ .call = .create_temp, .suffix = "main.lock", .reached = &reached, .release = &release } });
+    defer h.destroy();
+    const Task = struct {
+        fn run(io: Io, dir: Io.Dir) !void {
+            var lock = try airlock.create(io, dir, "main", .{ .temp = .{ .exact = "main.lock" } });
+            lock.discard(io);
+        }
+    };
+    // Nobody stands there yet: nothing changes.
+    h.reopen();
+    for (0..3) |_| {
+        var task = try testing.io.concurrent(Task.run, .{ h.io(), s.dir() });
+        // the test's verdict is already made; cancelling a task that has ended is the cleanup
+        defer _ = task.cancel(testing.io) catch {};
+        try reached.waitTimeout(testing.io, .{ .duration = .{ .clock = .awake, .raw = .fromSeconds(20) } });
+        try testing.expect(s.read("main.lock", &.{}) == null);
+        h.reopen();
+        try task.await(testing.io);
+        try testing.expect(!reached.isSet());
+    }
+    try testing.expectEqual(@as(u32, 3), h.count(.create_temp));
+}
+
 test "in place: created under its own name, committed at none with no rename and no sync" {
     if (!is_tested_os) return error.SkipZigTest;
     var s: harness.Scratch = .init();

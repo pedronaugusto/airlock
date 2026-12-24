@@ -68,7 +68,8 @@ pub fn always(call: Call, code: Code) Plan.Entry {
 /// A place the test stands a task at: the first `call` made at a name that
 /// ends with `suffix` sets `reached` and waits for `release`, so the test can
 /// do something else, collect garbage or race a second process, while one
-/// task is between two steps of a publish. Later calls pass.
+/// task is between two steps of a publish. Later calls pass, until
+/// `Seam.reopen`.
 pub const Gate = struct {
     call: Call,
     suffix: []const u8 = "",
@@ -106,6 +107,8 @@ pub const Seam = struct {
     shared: SpinRwGuarded(Shared),
     gate: ?Gate = null,
     gate_taken: aegis.Atomic(GateState) = .init(.open),
+    /// Set once the task that took the gate no longer waits at it.
+    gate_left: Io.Event = .unset,
     counters: [16]u32 = undefined,
     fired: [32]Plan.Fired = undefined,
     hook: seam.Hook,
@@ -186,8 +189,18 @@ pub const Seam = struct {
     }
 
     /// Lets a task standing at the gate go, as `Gate.release` does, and opens
-    /// the gate again for the next matching call.
+    /// the gate again for the next matching call: both of the gate's events
+    /// are unset for it, once that task has left. Nobody waits for `reached`
+    /// meanwhile. A gate no task has taken since stays as it is.
     pub fn reopen(s: *Seam) void {
+        const gate = s.gate orelse return;
+        if (s.gate_taken.load(.acquire) != .taken) return;
+        gate.release.set(s.hook.base);
+        // An event is reset only when no wait on it is left.
+        s.gate_left.waitUncancelable(s.hook.base);
+        s.gate_left.reset();
+        gate.reached.reset();
+        gate.release.reset();
         s.gate_taken.store(.open, .release);
     }
 
@@ -292,6 +305,7 @@ pub const Seam = struct {
             if (shared.value().peak_descriptors) |peak| shared.value().peak_descriptors = @max(peak, open);
         }
         if (s.gate) |gate| if (gate.call == call and std.mem.endsWith(u8, path orelse "", gate.suffix) and s.gate_taken.swap(.taken, .acq_rel) == .open) {
+            defer s.gate_left.set(s.hook.base);
             gate.reached.set(s.hook.base);
             gate.release.wait(s.hook.base) catch return .canceled;
         };
