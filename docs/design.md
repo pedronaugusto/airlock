@@ -33,6 +33,11 @@ read from it. Darwin clones only a random temp, whose prefix names the clone's
 own temporary name; an exact or suffixed temp, or one written in place, is copied. So is a
 source its group or everyone may read or write where they may not the temp: the
 clone would be open to them until it is given the temp's mode.
+A clone has its source's modification time, so `pruneTemps` counts a temp's age
+from the change time where that is later. `fclonefileat` sets the change time
+as it makes the clone (measured on APFS, macOS 27.2: within the call, whatever
+the source's), so the clone is young under its temporary name too, and the
+rename and the mode set it again.
 
 ## aegis types, contracts and the sites kept raw
 
