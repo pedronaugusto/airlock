@@ -268,7 +268,7 @@ pub fn main(init: std.process.Init) !void {
             ctx.map = null;
         };
         if (row.overwrite) try ctx.dir.writeFile(io, .{ .sub_path = "replaced", .data = ctx.big[0..row.size] });
-        const samples = try gpa.alloc(u64, row.ops);
+        const samples = try gpa.alloc(u64, @intCast(row.ops));
         defer gpa.free(samples);
         var refused = false;
         for (samples, 0..) |*sample, n| {
@@ -356,7 +356,7 @@ fn probeDir(ctx: *Context, row: *const Row, i: u64) anyerror!void {
 }
 
 fn replace(ctx: *Context, row: *const Row, i: u64) anyerror!void {
-    const name = if (row.overwrite) "replaced" else ctx.names[i % ctx.names.len][0..7];
+    const name = if (row.overwrite) "replaced" else ctx.names[@intCast(i % ctx.names.len)][0..7];
     const bytes = if (row.size == 4096) &ctx.page else ctx.big[0..row.size];
     _ = try airlock.writeFile(ctx.io, ctx.dir, name, bytes, .{ .commit = .{ .level = row.level, .blocking = rowBlocking(row) } });
 }
@@ -422,7 +422,7 @@ fn renameRow(ctx: *Context, row: *const Row, i: u64) anyerror!void {
 /// A file made by std, then removed by airlock at `data`.
 fn removeRow(ctx: *Context, row: *const Row, i: u64) anyerror!void {
     _ = row;
-    const name = ctx.names[i % ctx.names.len][0..7];
+    const name = ctx.names[@intCast(i % ctx.names.len)][0..7];
     try ctx.dir.writeFile(ctx.io, .{ .sub_path = name, .data = "" });
     _ = try airlock.remove(ctx.io, ctx.dir, name, .{});
 }
@@ -457,7 +457,7 @@ fn symLinkRow(ctx: *Context, row: *const Row, i: u64) anyerror!void {
 
 fn createNewRow(ctx: *Context, row: *const Row, i: u64) anyerror!void {
     _ = row;
-    const name = ctx.names[i % ctx.names.len][0..7];
+    const name = ctx.names[@intCast(i % ctx.names.len)][0..7];
     // A name not there yet is the row's first run.
     ctx.dir.deleteFile(ctx.io, name) catch |err| switch (err) {
         error.FileNotFound => {},

@@ -759,10 +759,11 @@ fn syncParent(p: *Staged, comptime fallback: Fallback, io: Io, options: CommitOp
 
 /// What a file sync followed by a successful directory sync reached. On
 /// Darwin the directory's `F_FULLFSYNC` persists everything handed to the
-/// device before it, so it upgrades a file that was handed to it; a file
-/// no sync reached is still only in the page cache.
+/// device before it, so it upgrades a file a barrier ordered before its new
+/// name. One only handed over stays `written`: a power cut between the rename
+/// and that flush could have shown the new name over contents not yet there.
 fn combine(file: Reached, dir: Reached) Reached {
-    if (is_darwin and dir == .full and file != .none) return .full;
+    if (is_darwin and dir == .full and file.atLeast(.ordered)) return .full;
     return Reached.min(file, dir);
 }
 
