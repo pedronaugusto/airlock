@@ -22,7 +22,7 @@ const os = builtin.target.os.tag;
 const is_tested_os = os == .linux or os.isDarwin() or os == .windows;
 
 /// The operation a crash case runs.
-pub const Kind = enum { replace, create_new, keep_existing, ordered, sync_file, rename, rename_preserve, remove, batch, batch_two_dirs, copy_batch, sym_link, make_path, make_path_again, copy, clone, lock };
+pub const Kind = enum { replace, create_new, keep_existing, ordered, sync_file, rename, rename_preserve, remove, batch, batch_two_dirs, copy_batch, sym_link, make_path, make_path_again, copy, clone, lock, closed_locks };
 
 /// The simulated disk's names, as this platform's file systems compare them.
 const names: @FieldType(shakedown.Sim.Fs.Options, "names") = if (os.isDarwin()) .darwin else if (os == .windows) .windows else .posix;
@@ -43,6 +43,7 @@ pub const Operation = struct {
         return switch (s.kind) {
             .batch, .copy_batch => &.{ "a", "b", "c" },
             .batch_two_dirs => &.{ "a", "sub/b", "sub/c" },
+            .closed_locks => &.{ "a", "sub/b" },
             .rename, .rename_preserve => &.{"b"},
             else => &.{"a"},
         };
@@ -131,6 +132,21 @@ pub const Operation = struct {
                 try lock.file().writePositionalAll(io, "new", 0);
                 s.reached = (try lock.commit(io, commit)).reached;
             },
+            .closed_locks => {
+                var locks: [2]airlock.Lock = undefined;
+                var count: usize = 0;
+                defer for (locks[0..count]) |*lock| lock.release(io);
+                for (s.dests()) |d| {
+                    locks[count] = try airlock.lock(io, dir, d, .{});
+                    count += 1;
+                    const lock = &locks[count - 1];
+                    try lock.file().writePositionalAll(io, "new", 0);
+                    _ = try lock.close(io, .{ .level = .ordered, .barrier = s.barrier });
+                }
+                var reached: airlock.Reached = .full;
+                for (&locks) |*lock| reached = .min(reached, (try lock.commit(io, commit)).reached);
+                s.reached = reached;
+            },
         }
         s.returned = true;
     }
@@ -188,7 +204,7 @@ pub const Operation = struct {
         if (!s.ready) return;
         const durable = s.returned and s.reached.atLeast(.data);
         const cwd = Io.Dir.cwd();
-        if (s.kind == .lock) try checkLock(io, gpa, durable);
+        if (s.kind == .lock or s.kind == .closed_locks) for (s.dests()) |d| try checkLock(io, gpa, d, durable);
         if (s.kind == .rename_preserve) try expectOneName(io);
         switch (s.kind) {
             .sync_file => if (durable) try expectContents(io, "a", "new"),
@@ -224,15 +240,15 @@ pub const Operation = struct {
 /// A committed lock is gone; one a crash left stays, as git leaves it
 /// (airlock never removes a lock it did not take): it reads as held,
 /// whatever its holder file came back as, and no second lock is taken.
-fn checkLock(io: Io, gpa: std.mem.Allocator, committed: bool) !void {
+fn checkLock(io: Io, gpa: std.mem.Allocator, path: []const u8, committed: bool) !void {
     const cwd = Io.Dir.cwd();
-    const held = try airlock.lockHolder(io, cwd, "a") orelse return;
+    const held = try airlock.lockHolder(io, cwd, path) orelse return;
     if (committed) return error.LockLeft;
     if (held.pid) |pid| try testing.expect(pid != 0);
     // airlock's own calls onto the recovered disk, as `recover` makes them.
     const h = try Seam.create(gpa, io, .{ .trace = .off });
     defer h.destroy();
-    try testing.expectError(error.LockHeld, airlock.lock(h.io(), cwd, "a", .{}));
+    try testing.expectError(error.LockHeld, airlock.lock(h.io(), cwd, path, .{}));
 }
 
 /// No temp survives the recovery's prune.
@@ -362,6 +378,11 @@ test "every crash: copies filled by copyFrom, made durable by one batch" {
 
 test "every crash: a lock committed" {
     try crashes(.lock);
+}
+
+test "every crash: two locks closed, then committed one after the other" {
+    var ctx: Operation = .{ .kind = .closed_locks, .max_states = 4096 };
+    try everyCrash(&ctx);
 }
 
 test "every crash: makePath" {

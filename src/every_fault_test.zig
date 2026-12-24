@@ -25,7 +25,7 @@ const is_darwin = os.isDarwin();
 const is_tested_os = is_linux or is_darwin or is_windows;
 
 /// The operation a fault case runs.
-pub const Kind = enum { replace, create_new, keep_existing, ordered, sync_file, sync_mapped, rename, rename_preserve, remove, batch, batch_two_dirs, sym_link, make_path, copy, lock };
+pub const Kind = enum { replace, create_new, keep_existing, ordered, sync_file, sync_mapped, rename, rename_preserve, remove, batch, batch_two_dirs, sym_link, make_path, copy, lock, closed_lock_committed, closed_lock_released };
 
 /// The error classes tried at each of airlock's calls: a refusal where the
 /// call has one, a failure, a full disk, an interruption, a cancel, and on
@@ -40,7 +40,8 @@ fn faultClasses(call: Call) []const shakedown.IoFault {
             .win_rename_ex, .rename, .open_dir => &(common ++ [_]F{ .{ .fail = error.SHARING_VIOLATION }, .{ .fail = error.DELETE_PENDING } }),
             .make_dir => &(common ++ [_]F{ .{ .fail = error.OBJECT_PATH_NOT_FOUND }, .{ .fail = error.OBJECT_NAME_COLLISION } }),
             .create_temp => &(common ++ [_]F{.{ .fail = error.DELETE_PENDING }}),
-            .close, .volume_name, .stat_id => &.{},
+            .stat_id => &.{.{ .fail = error.Canceled }},
+            .close, .volume_name => &.{},
             else => &common,
         };
     }
@@ -56,7 +57,8 @@ fn faultClasses(call: Call) []const shakedown.IoFault {
         .symlink => &(common ++ [_]F{.{ .fail = error.EXIST }}),
         .create_temp => &.{ .{ .fail = error.ACCES }, .{ .fail = error.NOSPC }, .{ .fail = error.INTR }, .{ .fail = error.Canceled } },
         .open_dir, .open_file, .unlink => &.{ .{ .fail = error.ACCES }, .{ .fail = error.INTR }, .{ .fail = error.Canceled } },
-        .stat_id, .getfl => &.{ .{ .fail = error.ACCES }, .{ .fail = error.INTR } },
+        .stat_id => &.{ .{ .fail = error.ACCES }, .{ .fail = error.INTR }, .{ .fail = error.Canceled } },
+        .getfl => &.{ .{ .fail = error.ACCES }, .{ .fail = error.INTR } },
         // Two filesystems: the copy is made another way.
         .clone => &(common ++ [_]F{.{ .fail = error.XDEV }}),
         .close => &.{ .{ .fail = error.IO }, .{ .fail = error.INTR } },
@@ -70,6 +72,8 @@ pub const Operation = struct {
     h: *Seam = undefined,
     reached: airlock.Reached = .none,
     published: bool = false,
+    /// Why a closed lock's release left it, where it did.
+    diagnostics: airlock.Diagnostics = .{},
 
     /// The destinations each operation writes, and what was there before.
     fn dests(s: *const Operation) []const []const u8 {
@@ -77,6 +81,7 @@ pub const Operation = struct {
             .batch => &.{ "a", "b", "c" },
             .batch_two_dirs => &.{ "a", "sub/b", "sub/c" },
             .rename, .rename_preserve => &.{"b"},
+            .closed_lock_committed, .closed_lock_released => &.{"sub/a"},
             else => &.{"a"},
         };
     }
@@ -104,6 +109,7 @@ pub const Operation = struct {
         s.h = try Seam.over(testing.allocator, fio, .{});
         s.reached = .none;
         s.published = false;
+        s.diagnostics = .{};
     }
 
     /// `check` has judged the run by now: the harness and the scratch go.
@@ -153,6 +159,13 @@ pub const Operation = struct {
                 defer lock.release(io);
                 try lock.file().writePositionalAll(io, "new", 0);
                 s.reached = (try lock.commit(io, .{})).reached;
+            },
+            .closed_lock_committed, .closed_lock_released => {
+                var lock = try airlock.lock(io, dir, "sub/a", .{ .holder = .pid_file, .diagnostics = &s.diagnostics });
+                defer lock.release(io);
+                try lock.file().writePositionalAll(io, "new", 0);
+                _ = try lock.close(io, .{});
+                if (s.kind == .closed_lock_committed) s.reached = (try lock.commit(io, .{})).reached;
             },
         }
         s.published = true;
@@ -212,6 +225,7 @@ pub const Operation = struct {
                 // them if it failed.
                 .make_path => if (err == null) (try s.scratch.dir().openDir(testing.io, "sub/x/y", .{})).close(testing.io),
                 .remove => if (err == null) try testing.expectEqual(@as(?[]const u8, null), got),
+                .closed_lock_released => try testing.expectEqualStrings("old", got orelse return error.MissingDestination),
                 else => {
                     if (got) |bytes| {
                         if (!std.mem.eql(u8, bytes, "old") and !std.mem.eql(u8, bytes, "new")) return error.TornDestination;
@@ -235,6 +249,13 @@ pub const Operation = struct {
         try testing.expectEqual(@as(usize, 0), (try s.scratch.entries(".")).prefixed);
         // A lock ends with its call, committed or released, whatever failed.
         if (s.kind == .lock) try testing.expectError(error.FileNotFound, s.scratch.dir().access(testing.io, "a.lock", .{}));
+        // So does a closed one, unless its release could not ask what is at
+        // its name, or remove it, and told so.
+        if (s.kind == .closed_lock_committed or s.kind == .closed_lock_released) {
+            if (s.scratch.dir().access(testing.io, "sub/a.lock", .{})) |_| {
+                if (s.kind == .closed_lock_committed or s.diagnostics.left == null) return error.LockLeft;
+            } else |access| try testing.expectEqual(error.FileNotFound, access);
+        }
         var sub = try s.scratch.dir().openDir(testing.io, "sub", .{ .iterate = true });
         defer sub.close(testing.io);
         var it = sub.iterate();
@@ -280,7 +301,7 @@ pub const Operation = struct {
     fn checkModel(s: *Operation, err: ?anyerror) !void {
         // A clone writes the copy's temp in one call the model does not
         // replay as a write: never torn is checked above, at every fault.
-        if (s.kind == .batch_two_dirs or s.kind == .rename or s.kind == .rename_preserve or s.kind == .remove or s.kind == .sync_file or s.kind == .sync_mapped or s.kind == .make_path or s.kind == .copy) return;
+        if (s.kind == .batch_two_dirs or s.kind == .rename or s.kind == .rename_preserve or s.kind == .remove or s.kind == .sync_file or s.kind == .sync_mapped or s.kind == .make_path or s.kind == .copy or s.kind == .closed_lock_released) return;
         var m: model_mod.Model = .init(model_mod.native());
         // The batch's fence comes after its first two renames.
         if (s.kind == .batch) m.fenceAt(2);
@@ -380,6 +401,14 @@ test "every fault: copyFile" {
 
 test "every fault: a lock committed" {
     try everyFault(.lock);
+}
+
+test "every fault: a lock closed, then committed" {
+    try everyFault(.closed_lock_committed);
+}
+
+test "every fault: a lock closed, then released" {
+    try everyFault(.closed_lock_released);
 }
 
 test "every fault: makePath" {
