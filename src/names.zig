@@ -765,13 +765,17 @@ pub const PruneError = Io.Dir.Iterator.Error || sys.StatPathError || sys.UnlinkE
 /// `prefix` and 26 base32 characters, as `Temp.random` draws them, and
 /// nothing else, untouched for at least `older_than`. Returns how many
 /// went. `dir` may be opened any way: the listing is read through a handle
-/// of its own on the same directory. The removals are not synced: a temp
-/// that comes back after a crash goes on the next prune.
+/// of its own on the same directory. One that cannot be asked or removed
+/// (another user's, in a sticky directory) stays, and the rest go all the
+/// same: the first such error is returned at the end, a cancel at once.
+/// The removals are not synced: a temp that comes back after a crash goes
+/// on the next prune.
 pub fn pruneTemps(io: Io, dir: Io.Dir, prefix: []const u8, options: PruneOptions) PruneError!u32 {
     if (prefix.len > Staged.max_prefix or paths.baseStart(prefix) != 0) return error.BadPathName;
     const now = Real.fromTimestamp(Io.Timestamp.now(io, .real), .exact);
     const older_than = Span.fromIoDuration(options.older_than, .exact);
     var removed: u32 = 0;
+    var first: ?PruneError = null;
     // A directory opened without iteration cannot be listed through its own handle on Linux
     // (`O_PATH`: the read fails EBADF) or Windows (no list right: access denied), while macOS
     // lists it: a caller would meet that only on the systems it did not develop on.
@@ -789,7 +793,11 @@ pub fn pruneTemps(io: Io, dir: Io.Dir, prefix: []const u8, options: PruneOptions
         const stat = dir.statFile(io, entry.name, .{ .follow_symlinks = false }) catch |err| switch (err) {
             // Committed or pruned by someone else since the listing.
             error.FileNotFound => continue,
-            else => |e| return e,
+            error.Canceled => |e| return e,
+            else => |e| {
+                if (first == null) first = e;
+                continue;
+            },
         };
         if (stat.kind != .file and stat.kind != .sym_link) continue;
         // Any writer may set the modification time; the change time is the
@@ -798,10 +806,15 @@ pub fn pruneTemps(io: Io, dir: Io.Dir, prefix: []const u8, options: PruneOptions
         if (Real.fromTimestamp(touched, .exact).saturatingDurationTo(now).compare(older_than) == .lt) continue;
         sys.unlink(io, dir.handle, entry.name) catch |err| switch (err) {
             error.FileNotFound => continue,
-            else => |e| return e,
+            error.Canceled => |e| return e,
+            else => |e| {
+                if (first == null) first = e;
+                continue;
+            },
         };
         removed += 1;
     }
+    if (first) |err| return err;
     return removed;
 }
 

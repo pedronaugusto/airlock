@@ -34,6 +34,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `lock` on Windows in a directory where this user may not create a file is `error.AccessDenied`, at once or when the wait runs out; `error.LockHeld` is for a lock that is there.
 - `remove` on Windows leaves an empty directory where it is and is `error.IsDir`, as on Linux. A link to a directory is removed.
 - `pruneTemps` leaves a temp still being made that has the times of an old file: a clone on macOS, which takes its source's, and one the caller gave a time with `setTimestamps`. The age of a temp counts from the later of its modification and its change time, so a test cannot make a temp old by its modification time alone: it asks with a clock that is ahead, or a shorter `older_than`.
+- `pruneTemps` goes on past a temp it cannot remove, another user's in a sticky directory, and returns that error once the rest are gone. It stopped there, on every run, so the temps listed after it were never removed.
 - `pruneTemps` removes temps on a file system whose directories do not say what an entry is (XFS without `ftype`, some network and FUSE mounts).
 - `Volume.of` answers on every Linux target: 32-bit ones, s390x and 64-bit PowerPC as x86_64 and aarch64.
 - On 32-bit Linux without a C library a file past 2 GiB is synced by its path and written through a `Pending`. `writeback_bytes` starts no early writeback on a 32-bit target.

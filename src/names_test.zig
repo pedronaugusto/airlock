@@ -898,6 +898,21 @@ test "pruneTemps removes old random temps and nothing else" {
     try testing.expectError(error.BadPathName, airlock.pruneTemps(h.io(), s.dir(), "a/", .{}));
 }
 
+test "pruneTemps removes every temp it can and returns the first error" {
+    if (!is_tested_os) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    for ([_][]const u8{ ".aaaaaaaaaaaaaaaaaaaaaaaaaa", ".bbbbbbbbbbbbbbbbbbbbbbbbbb", ".cccccccccccccccccccccccccc" }) |name| try s.write(name, "x");
+    const removal: seam.Call = if (is_windows) .dispose else .unlink;
+    const refusal: seam.Code = if (is_windows) .ACCESS_DENIED else .ACCES;
+    const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{seam.fail(removal, 1, refusal)} });
+    defer h.destroy();
+    try testing.expectError(error.AccessDenied, airlock.pruneTemps(h.io(), s.dir(), ".", .{ .older_than = .zero }));
+    try testing.expectEqual(@as(usize, 1), (try s.entries(".")).count);
+    // The one that stayed goes once it can.
+    try testing.expectEqual(@as(u32, 1), try airlock.pruneTemps(h.io(), s.dir(), ".", .{ .older_than = .zero }));
+}
+
 test "pruneTemps leaves a temp its writer gave an old file's times" {
     if (!is_tested_os) return error.SkipZigTest;
     var s: harness.Scratch = .init();
