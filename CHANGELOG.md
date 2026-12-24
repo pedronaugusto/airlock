@@ -22,6 +22,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Batch.commit` at `.ordered` on macOS and Windows orders every file it holds: one added by `addFile` or `addPath`, and one `keep_existing` kept, gets a barrier (a flush on Windows) on its volume as a pending does, and a refused one is reported.
 - `Batch.fence` holds in a batch over several volumes on macOS and Windows: each volume renamed on before the fence is flushed there. A batch on one volume makes one call at a fence.
 - `Batch.commit` on a Windows file system that opens no directory for a flush publishes and is `.ordered`, as `Pending.commit` is. `Batch.commitOrRefuse` is `error.LevelUnavailable` there with nothing published, for one more open of each directory.
+- `rename`, `renamePreserve`, `remove`, `makePath`, `symLink` and `syncDir` on such a file system report the refused sync as `Pending.commit` does: a name changed there is `.ordered`, `syncDir` is `.none`, and `symLinkOrRefuse` is `error.LevelUnavailable`. They were `error.PublishedNotDurable` or `error.NoDevice`.
 - `Batch.failure` after a cancel that lands while a commit waits for its concurrent syncs is the first entry of that group, with `error.Canceled`.
 - `rename` and `renamePreserve` of a directory whose name is given with a separator at its end (`b/y/`) sync the directory that holds the name.
 - `symLink` on Windows removes the name it made when the link cannot be, as for a user without the right to create links (`error.PermissionDenied`), and says in `Diagnostics.left` when it could not.

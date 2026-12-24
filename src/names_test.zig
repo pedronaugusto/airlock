@@ -605,6 +605,27 @@ test "Windows makePath waits for a directory another process holds, and syncs th
     };
 }
 
+test "Windows a directory no flush can open leaves every operation on a name ordered" {
+    if (!is_windows) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    try s.write("from", "x");
+    const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{openOf("", .INVALID_DEVICE_REQUEST, 0)} });
+    defer h.destroy();
+    const io = h.io();
+    try testing.expectEqual(airlock.Reached.none, try airlock.syncDir(io, s.dir(), .{}));
+    try testing.expectEqual(airlock.Reached.ordered, try airlock.rename(io, s.dir(), "from", s.dir(), "to", .{}));
+    try testing.expectEqual(airlock.Reached.ordered, try airlock.remove(io, s.dir(), "to", .{}));
+    try testing.expectEqual(airlock.Made{ .reached = .ordered, .created = 1 }, try airlock.makePath(io, s.dir(), "d", .{}));
+    try testing.expectEqual(airlock.Made{ .reached = .ordered, .created = 0 }, try airlock.makePath(io, s.dir(), "d", .{ .sync_existing = true }));
+    if (airlock.symLinkOrRefuse(io, s.dir(), "d", "link", .{})) |_| return error.TestUnexpectedResult else |err| switch (err) {
+        // Without the right to make links.
+        error.PermissionDenied, error.AccessDenied => return error.SkipZigTest,
+        else => try testing.expectEqual(error.LevelUnavailable, err),
+    }
+    try testing.expectEqual(@as(usize, 1), (try s.entries(".")).count);
+}
+
 test "Windows a rename waits for a directory that denies its sync once" {
     if (!is_windows) return error.SkipZigTest;
     var s: harness.Scratch = .init();

@@ -252,7 +252,7 @@ pub fn syncDir(io: Io, dir: Io.Dir, options: SyncOptions) DirSyncError!Reached {
 pub fn dirSync(io: Io, blocking: ?*Blocking, handle: sys.Handle, busy: Io.Duration, subject: ?[]const u8) DirSyncError!DirOutcome {
     if (is_windows) {
         const flush = try openDirFlush(io, handle, "", busy, .wait);
-        defer sys.release(io, flush);
+        defer if (flush) |h| sys.release(io, h);
         return flushDir(io, blocking, flush, subject);
     }
     if (handle == sys.at_fdcwd) return reopened(io, blocking, handle, subject);
@@ -300,22 +300,25 @@ pub const Denied = enum { wait, answer };
 
 /// Windows: a handle on the directory at `sub_path` in `handle` (`handle`
 /// itself for an empty one) with the rights a flush needs, retrying
-/// contention until `busy` runs out. Opened before a rename, so a refusal is
-/// known before anything is published.
-pub fn openDirFlush(io: Io, handle: sys.Handle, sub_path: []const u8, busy: Io.Duration, denied: Denied) sys.OpenDirError!sys.Handle {
+/// contention until `busy` runs out; null where the filesystem opens no
+/// directory for one, its refusal of the sync. Opened before a rename, so a
+/// refusal is known before anything is published.
+pub fn openDirFlush(io: Io, handle: sys.Handle, sub_path: []const u8, busy: Io.Duration, denied: Denied) sys.OpenDirError!?sys.Handle {
     var backoff: Backoff = .start(io, busy);
     while (true) {
         return sys.openDirContended(io, handle, sub_path, true) catch |err| switch (err) {
             error.Contended => if (try backoff.wait(io)) continue else return error.AccessDenied,
+            error.NoDevice => return null,
             error.AccessDenied => if (denied == .wait and try backoff.wait(io)) continue else return error.AccessDenied,
             else => |e| return e,
         };
     }
 }
 
-/// Windows: flush a handle `openDirFlush` returned.
-pub fn flushDir(io: Io, blocking: ?*Blocking, flush: sys.Handle, subject: ?[]const u8) Io.File.SyncError!DirOutcome {
-    const reached = try flushFull(io, blocking, flush, .sync_dir, subject);
+/// Windows: the flush of what `openDirFlush` answered.
+pub fn flushDir(io: Io, blocking: ?*Blocking, flush: ?sys.Handle, subject: ?[]const u8) Io.File.SyncError!DirOutcome {
+    const handle = flush orelse return .{ .reached = .none, .refused = true };
+    const reached = try flushFull(io, blocking, handle, .sync_dir, subject);
     return .{ .reached = reached, .refused = reached == .none };
 }
 

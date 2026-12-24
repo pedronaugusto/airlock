@@ -698,16 +698,9 @@ fn releaseParent(p: *Staged, io: Io) void {
 fn publishSynced(p: *Staged, comptime fallback: Fallback, io: Io, options: CommitOptions) CommitErrorOf(fallback)!Committed {
     var flush: ?sys.Handle = null;
     defer if (flush) |h| sys.release(io, h);
-    var dir_refused = false;
     if (is_windows and @backingInt(options.level) >= @backingInt(Level.data)) {
-        flush = platform.openDirFlush(io, p.parent.dir().handle, "", options.busy_deadline, .wait) catch |err| switch (err) {
-            error.NoDevice => blk: {
-                if (fallback == .refuse) return error.LevelUnavailable;
-                dir_refused = true;
-                break :blk null;
-            },
-            else => |e| return e,
-        };
+        flush = try platform.openDirFlush(io, p.parent.dir().handle, "", options.busy_deadline, .wait);
+        if (flush == null and fallback == .refuse) return error.LevelUnavailable;
     }
     try io.checkCancel();
     switch (try p.rename(io, options)) {
@@ -715,7 +708,7 @@ fn publishSynced(p: *Staged, comptime fallback: Fallback, io: Io, options: Commi
         .taken => return p.taken(io, options.publish),
     }
     p.moveTo(.published);
-    const reached = p.syncParent(fallback, io, options, flush, dir_refused) catch |err| {
+    const reached = p.syncParent(fallback, io, options, flush) catch |err| {
         p.cause = err;
         p.finish(io);
         return error.PublishedNotDurable;
@@ -724,13 +717,14 @@ fn publishSynced(p: *Staged, comptime fallback: Fallback, io: Io, options: Commi
     return .{ .reached = reached, .kept = false };
 }
 
-/// After the rename: the directory sync, and what the commit reached.
-fn syncParent(p: *Staged, comptime fallback: Fallback, io: Io, options: CommitOptions, flush: ?sys.Handle, refused_before: bool) anyerror!Reached {
+/// After the rename: the directory sync, on Windows through the handle
+/// `flush` opened before it, and what the commit reached.
+fn syncParent(p: *Staged, comptime fallback: Fallback, io: Io, options: CommitOptions, flush: ?sys.Handle) anyerror!Reached {
     const cut: Reached = Reached.min(p.file_reached, .ordered);
     if (@backingInt(options.level) < @backingInt(Level.data)) return cut;
     try io.checkCancel();
     const outcome: platform.DirOutcome = if (is_windows)
-        (if (flush) |h| try platform.flushDir(io, options.blocking, h, p.baseName()) else .{ .reached = .none, .refused = refused_before })
+        try platform.flushDir(io, options.blocking, flush, p.baseName())
     else
         try platform.dirSync(io, options.blocking, p.parent.dir().handle, options.busy_deadline, p.baseName());
     if (outcome.refused) {

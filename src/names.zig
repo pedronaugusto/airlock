@@ -449,7 +449,7 @@ fn syncExisting(io: Io, dir: Io.Dir, path: []const u8, root: usize, blocking: ?*
 fn syncAt(io: Io, dir: Io.Dir, path: []const u8, blocking: ?*Blocking) platform.DirSyncError!Reached {
     if (is_windows) {
         const flush = try platform.openDirFlush(io, dir.handle, path, platform.default_busy_deadline, .answer);
-        defer sys.release(io, flush);
+        defer if (flush) |h| sys.release(io, h);
         return reachedBy(try platform.flushDir(io, blocking, flush, null));
     }
     if (path.len == 0) return syncOne(io, blocking, dir, platform.default_busy_deadline);

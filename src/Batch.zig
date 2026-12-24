@@ -432,11 +432,8 @@ fn Run(comptime fallback: Fallback) type {
                     .dir, .dir_path => if (!step_4) continue,
                     .file, .path, .fence => continue,
                 }
-                const flush = platform.openDirFlush(r.io, root, path, r.options.busy_deadline, .wait) catch |err| return r.fail(s, switch (err) {
-                    error.NoDevice => error.LevelUnavailable,
-                    else => |e| e,
-                });
-                sys.release(r.io, flush);
+                const flush = platform.openDirFlush(r.io, root, path, r.options.busy_deadline, .wait) catch |err| return r.fail(s, err);
+                sys.release(r.io, flush orelse return r.fail(s, error.LevelUnavailable));
             }
         }
 
@@ -959,10 +956,7 @@ fn Run(comptime fallback: Fallback) type {
         /// reopened for it, `.none` where the filesystem refuses that open.
         fn writeoutDir(r: *Self, handle: sys.Handle) Error!Reached {
             if (!is_windows) return platform.writeout(r.io, r.options.blocking, handle, null);
-            const flush = platform.openDirFlush(r.io, handle, "", r.options.busy_deadline, .wait) catch |err| switch (err) {
-                error.NoDevice => return .none,
-                else => |e| return e,
-            };
+            const flush = try platform.openDirFlush(r.io, handle, "", r.options.busy_deadline, .wait) orelse return .none;
             defer sys.release(r.io, flush);
             return platform.writeout(r.io, r.options.blocking, flush, null);
         }
@@ -972,10 +966,7 @@ fn Run(comptime fallback: Fallback) type {
         /// filesystem refuses that open.
         fn flushDir(r: *Self, handle: sys.Handle, barrier_ok: bool) Error!Reached {
             if (is_windows) {
-                const flush = platform.openDirFlush(r.io, handle, "", r.options.busy_deadline, .wait) catch |err| switch (err) {
-                    error.NoDevice => return .none,
-                    else => |e| return e,
-                };
+                const flush = try platform.openDirFlush(r.io, handle, "", r.options.busy_deadline, .wait) orelse return .none;
                 defer sys.release(r.io, flush);
                 return platform.flushFull(r.io, r.options.blocking, flush, .sync_full, null);
             }
