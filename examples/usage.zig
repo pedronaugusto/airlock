@@ -2,7 +2,7 @@
 //! in and publish it only if it is new, then make many files durable under
 //! one barrier per volume.
 //!
-//! `zig build examples` builds AND runs this; `zig build docs -- usage`
+//! `bay examples` builds AND runs this; `bay docs -- usage`
 //! extracts the region between the usage markers into README.md, so the
 //! snippet a reader copies is code CI executes.
 

@@ -308,10 +308,11 @@ fn expectSameStat(want: sys.Full, got: sys.Full) !void {
         try testing.expectEqual(want.birth.?, got.birth.?);
 }
 
-/// A directory of every kind a test can make, and a long name.
 /// The entries `fill` makes: seven, or six on Windows, where it makes no link.
 const filled: usize = if (builtin.target.os.tag == .windows) 6 else 7;
 
+/// Puts a file or directory of every kind a test can make in `dir`, one with
+/// a long name.
 fn fill(io: Io, dir: Io.Dir) !void {
     try dir.writeFile(io, .{ .sub_path = "plain.txt", .data = "some bytes\n" });
     try dir.writeFile(io, .{ .sub_path = ".hidden", .data = "dot\n" });

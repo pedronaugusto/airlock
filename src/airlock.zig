@@ -40,7 +40,8 @@ pub const syncPath = platform.syncPath;
 
 /// A file written under a temp name and published by `commit`.
 pub const Pending = @import("Pending.zig");
-/// The temp name of a `Pending`: random with a prefix, or exact.
+/// The temp name of a `Pending`: random with a prefix, exact, the
+/// destination's with a suffix, or none, the file made in place.
 pub const Temp = Pending.Temp;
 /// The permissions a `Pending` gets: by default the destination's.
 pub const Mode = Pending.Mode;
@@ -143,10 +144,11 @@ pub const SymLinkOrRefuseError = names.SymLinkOrRefuseError;
 pub const symLink = names.symLink;
 /// `symLink` that refuses a level the filesystem cannot keep.
 pub const symLinkOrRefuse = names.symLinkOrRefuse;
-/// How old a leftover temp must be for `pruneTemps`.
+/// What `setTimes` can fail with.
 pub const SetTimesError = names.SetTimesError;
 /// A file's, a directory's or a link's own times, by name, on every platform.
 pub const setTimes = names.setTimes;
+/// How old a leftover temp must be for `pruneTemps`.
 pub const PruneOptions = names.PruneOptions;
 /// What `pruneTemps` can fail with.
 pub const PruneError = names.PruneError;

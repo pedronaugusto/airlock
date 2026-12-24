@@ -11,8 +11,8 @@
 //! airlock names the process git's `read_lock_pid` names, wherever git's is
 //! one a system gives, and none elsewhere. The copy target holds that a
 //! copy, cloned or not, is the source byte for byte. They are shakedown
-//! `check` properties: `zig build test` runs seeded cases, and `zig build
-//! test --fuzz` searches.
+//! `check` properties: `bay test` runs seeded cases, and `bay test --fuzz`
+//! searches.
 
 const std = @import("std");
 const builtin = @import("builtin");

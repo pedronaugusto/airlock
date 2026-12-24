@@ -1,8 +1,8 @@
-//! airlock's own benchmarks. `zig build bench` runs every row in
+//! airlock's own benchmarks. `bay bench` runs every row in
 //! ReleaseFast in a fresh directory and prints one JSON line per row.
 //!
 //! Timings are taken by hand, on real disks, never in CI: CI disks are
-//! virtual and their flush cost means nothing. `zig build test` invokes
+//! virtual and their flush cost means nothing. `bay test` invokes
 //! `--smoke`, which returns at startup without measuring rows.
 //!
 //!     zig-out/bench/airlock-bench [row prefix] [--dir <directory on the disk to measure>]
