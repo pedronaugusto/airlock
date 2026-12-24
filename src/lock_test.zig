@@ -4,6 +4,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const testing = std.testing;
 const Io = std.Io;
+const aegis = @import("aegis");
 const airlock = @import("airlock.zig");
 const sys = @import("sys.zig");
 const seam = @import("airlock.testing");
@@ -243,6 +244,9 @@ test "a suffixed temp is refused a separator, and a name past the longest" {
     try testing.expectError(error.NameTooLong, airlock.create(io, tmp.dir, &long, .{ .temp = .{ .suffix = ".lock" } }));
 }
 
+/// One thing that happened, said once by the side it happened on.
+const Said = aegis.Signal(void);
+
 /// How a task told to stop ends its lock in the cancel tests below.
 const Ending = enum { commit, release };
 
@@ -250,7 +254,7 @@ const Ending = enum { commit, release };
 /// `go`, so the test's cancel is pending when the lock ends: the lock's
 /// first cancelation point is the holder file's removal. Ends the lock as
 /// `ending` says, then waits up to the test's bound for the cancel.
-fn endLockCanceled(io: Io, dir: Io.Dir, ready: *Io.Event, go: *Io.Event, ending: Ending) Io.Cancelable!void {
+fn endLockCanceled(io: Io, dir: Io.Dir, ready: *Said, go: *const Said, ending: Ending) Io.Cancelable!void {
     var lock = airlock.lock(io, dir, "HEAD", .{ .holder = .pid_file }) catch |err| switch (err) {
         error.Canceled => return error.Canceled,
         else => @panic("the lock is taken"),
@@ -259,8 +263,8 @@ fn endLockCanceled(io: Io, dir: Io.Dir, ready: *Io.Event, go: *Io.Event, ending:
     {
         const protection = io.swapCancelProtection(.blocked);
         defer _ = io.swapCancelProtection(protection);
-        ready.set(io);
-        go.waitUncancelable(io);
+        aegis.assert.invariant(ready.set(io, {}), "the lock is said to be held once");
+        _ = go.waitUncancelable(io);
     }
     switch (ending) {
         .commit => _ = lock.commit(io, .{}) catch |err| switch (err) {
@@ -277,21 +281,21 @@ fn cancelEndingLock(ending: Ending) !void {
     const io = testing.io;
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
-    var ready: Io.Event = .unset;
-    var go: Io.Event = .unset;
+    var ready: Said = .init();
+    var go: Said = .init();
     var task = io.concurrent(endLockCanceled, .{ io, tmp.dir, &ready, &go, ending }) catch return error.SkipZigTest;
     // The lock is held and the task's cancels blocked before the cancel is
     // asked for: one asked sooner lands in the lock's taking.
-    ready.waitUncancelable(io);
+    _ = ready.waitUncancelable(io);
     // `go` once the cancel below is asked for: the task waits for it with
     // its cancels blocked, so the cancel is pending when the lock ends.
     const opener = try std.Thread.spawn(.{}, struct {
-        fn run(event: *Io.Event, i: Io) void {
+        fn run(event: *Said, i: Io) void {
             i.sleep(.fromMilliseconds(100), .awake) catch |err| switch (err) {
                 // This thread is no task of the test's: nothing cancels it.
                 error.Canceled => unreachable, // safe: a plain thread is never canceled
             };
-            event.set(i);
+            aegis.assert.invariant(event.set(i, {}), "the task is let go once");
         }
     }.run, .{ &go, io });
     defer opener.join();

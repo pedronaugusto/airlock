@@ -136,15 +136,15 @@ test "blocking hook reaches batch fences kept files and all name operations" {
     try testing.expectEqual(e.calls.load(.monotonic).raw(), e.workers.load(.monotonic).raw());
 }
 
-/// A runner that never starts a job: it says it was asked, then waits for
-/// its cancel.
+/// A runner that never starts a job: it says it was asked, once for the jobs
+/// of a group, then waits for its cancel.
 const Waiting = struct {
-    asked: Io.Event = .unset,
+    asked: aegis.Signal(void) = .init(),
     blocking: airlock.Blocking = .{ .run = run },
 
     fn run(self: *airlock.Blocking, io: Io, job: *airlock.Blocking.Job) Io.Cancelable!void {
         const w: *Waiting = @alignCast(@fieldParentPtr("blocking", self));
-        w.asked.set(io);
+        _ = w.asked.set(io, {});
         try io.sleep(.fromSeconds(30), .awake);
         job.execute();
     }
@@ -167,7 +167,7 @@ test "a batch canceled while its syncs run says so in its failure" {
         b.addPath(s.dir(), name);
     }
     var task = io.concurrent(commitWaiting, .{ &b, io, &w }) catch return error.SkipZigTest;
-    w.asked.waitUncancelable(io);
+    _ = w.asked.waitUncancelable(io);
     try testing.expectError(error.Canceled, task.cancel(io));
     const failure = b.failure() orelse return error.TestExpectedFailure;
     try testing.expectEqual(try airlock.Batch.SlotIndex.from(0, slots.len), failure.slot);
