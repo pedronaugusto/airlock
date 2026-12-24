@@ -363,9 +363,25 @@ pub const SyncPathError = Io.File.SyncError || sys.OpenFileError;
 /// Weaker than `syncFile` on the writing handle: a writeback error the
 /// kernel already reported to another descriptor (Linux errseq) or dropped
 /// (Darwin) is not seen here, so a lost write can come back as success.
-/// Prefer the writing handle when you have it.
+/// Prefer the writing handle when you have it. On Windows a file another
+/// process holds without sharing it for writing is waited for, up to 2 s.
 pub fn syncPath(io: Io, dir: Io.Dir, sub_path: []const u8, options: SyncOptions) SyncPathError!Reached {
-    const handle = try sys.openFile(io, dir.handle, sub_path);
+    const handle = try openFileSync(io, dir.handle, sub_path, default_busy_deadline);
     defer sys.release(io, handle);
     return syncChain(io, options.blocking, handle, options.level, options.barrier, sub_path);
+}
+
+/// The file at `sub_path` in `dir`, opened for a sync. Windows: the open is
+/// for writing, which whoever holds the file may refuse for now (the writer
+/// that just published it, a scanner), so it is retried until `busy` runs
+/// out.
+pub fn openFileSync(io: Io, dir: sys.Handle, sub_path: []const u8, busy: Io.Duration) sys.OpenFileError!sys.Handle {
+    if (!is_windows) return sys.openFile(io, dir, sub_path);
+    var backoff: Backoff = .start(io, busy);
+    while (true) {
+        return sys.openFile(io, dir, sub_path) catch |err| switch (err) {
+            error.FileBusy => if (try backoff.wait(io)) continue else return error.FileBusy,
+            else => |e| return e,
+        };
+    }
 }

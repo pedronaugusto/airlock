@@ -214,7 +214,8 @@ pub const Options = struct {
     level: Level = .data,
     /// Linux and Darwin: how many file syncs run at once; 1 = sequential.
     parallel: u8 = 16,
-    /// Windows: how long to retry a rename a scanner is blocking.
+    /// Windows: how long to retry a rename a scanner is blocking, or the
+    /// open of a file to sync that another process holds.
     busy_deadline: Io.Duration = platform.default_busy_deadline,
     /// As `SyncOptions.barrier`.
     barrier: bool = true,
@@ -637,7 +638,7 @@ fn Run(comptime fallback: Fallback) type {
                 .file => return s.handle,
                 .pending => return s.pending.?.tempFile().handle,
                 .path => {
-                    s.adopt(try sys.openFile(r.io, s.root, s.path));
+                    s.adopt(try platform.openFileSync(r.io, s.root, s.path, r.options.busy_deadline));
                     return s.handle;
                 },
                 else => unreachable, // unreachable: only file slots reach here
@@ -776,7 +777,7 @@ fn Run(comptime fallback: Fallback) type {
         /// synced in step 4 with the others.
         fn syncKept(r: *Self, s: *Slot) E!void {
             const p = s.pending.?;
-            const handle = sys.openFile(r.io, s.handle, p.baseName()) catch |err| return r.fail(s, err);
+            const handle = platform.openFileSync(r.io, s.handle, p.baseName(), r.options.busy_deadline) catch |err| return r.fail(s, err);
             defer sys.release(r.io, handle);
             const reached = r.syncHandle(s, handle) catch |err| return r.fail(s, err);
             try r.part(s, reached);

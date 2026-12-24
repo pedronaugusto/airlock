@@ -720,6 +720,36 @@ test "Windows: a batch syncs a read-only file it keeps, and leaves it read-only"
     try expectReadOnly(s.dir(), "obj");
 }
 
+test "Windows: a sync waits for a file another process holds, as long as it is told to" {
+    if (!is_windows) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    try s.write("obj", "theirs");
+    const h = try Seam.create(testing.allocator, testing.io, .{});
+    defer h.destroy();
+    const io = h.io();
+    const at: seam.Plan.At = .{ .nth = .{ .call = .open_file, .n = 1, .path = .{ .exact = "obj" } } };
+    const once = [_]seam.Plan.Entry{.{ .at = at, .fault = .{ .code = .SHARING_VIOLATION } }};
+    const always = [_]seam.Plan.Entry{.{ .at = at, .fault = .{ .code = .SHARING_VIOLATION }, .times = 0 }};
+    var slots: [1]airlock.Batch.Slot = undefined;
+    var batch: airlock.Batch = .init(&slots);
+    defer batch.reset(io);
+    for ([_]bool{ true, false }) |by_path| {
+        var p = try pending(io, s.dir(), "obj", "ours");
+        defer p.discard(io);
+        if (by_path) batch.addPath(s.dir(), "obj") else batch.addPending(io, &p, .keep_existing);
+        h.setPlan(&once);
+        try testing.expect((try batch.commit(io, .{ .parallel = 1 })).atLeast(.data));
+        batch.reset(io);
+        try expectContents(&s, "obj", "theirs");
+    }
+    h.setPlan(&once);
+    try testing.expect((try airlock.syncPath(io, s.dir(), "obj", .{})).atLeast(.data));
+    batch.addPath(s.dir(), "obj");
+    h.setPlan(&always);
+    try testing.expectError(error.FileBusy, batch.commit(io, .{ .parallel = 1, .busy_deadline = .zero }));
+}
+
 /// Windows: the file refuses an open for writing.
 fn expectReadOnly(dir: Io.Dir, name: []const u8) !void {
     const file = dir.openFile(testing.io, name, .{ .mode = .read_write }) catch |err| switch (err) {
