@@ -747,8 +747,11 @@ fn linkSync(comptime fallback: Fallback, io: Io, blocking: ?*Blocking, dir: Io.D
 // ---------------------------------------------------------------------
 
 pub const PruneOptions = struct {
-    /// Only temps last modified at least this long ago go, so the temps
-    /// another process is writing now stay.
+    /// Only temps nothing was done to for at least this long go, so the
+    /// temps another process is making now stay. Counted from the later of
+    /// the time a temp was last modified and the time its inode last
+    /// changed: a clone, or a temp its writer gave the times of another
+    /// file, reads as modified long ago while it is minutes old.
     older_than: Io.Duration = aegis.units.Duration(.second, i64).fromRaw(3600).convert(.nanosecond, i96, .exact).toIoDuration(),
 };
 
@@ -760,7 +763,7 @@ pub const PruneError = Io.Dir.Iterator.Error || sys.StatPathError || sys.UnlinkE
 
 /// Removes the random temps a crash or a kill left in `dir`: the names
 /// `prefix` and 26 base32 characters, as `Temp.random` draws them, and
-/// nothing else, last modified at least `older_than` ago. Returns how many
+/// nothing else, untouched for at least `older_than`. Returns how many
 /// went. `dir` may be opened any way: the listing is read through a handle
 /// of its own on the same directory. The removals are not synced: a temp
 /// that comes back after a crash goes on the next prune.
@@ -789,7 +792,10 @@ pub fn pruneTemps(io: Io, dir: Io.Dir, prefix: []const u8, options: PruneOptions
             else => |e| return e,
         };
         if (stat.kind != .file and stat.kind != .sym_link) continue;
-        if (Real.fromTimestamp(stat.mtime, .exact).saturatingDurationTo(now).compare(older_than) == .lt) continue;
+        // Any writer may set the modification time; the change time is the
+        // system's own. Zero on a file system that keeps none.
+        const touched: Io.Timestamp = .{ .nanoseconds = @max(stat.mtime.nanoseconds, stat.ctime.nanoseconds) };
+        if (Real.fromTimestamp(touched, .exact).saturatingDurationTo(now).compare(older_than) == .lt) continue;
         sys.unlink(io, dir.handle, entry.name) catch |err| switch (err) {
             error.FileNotFound => continue,
             else => |e| return e,

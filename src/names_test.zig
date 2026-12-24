@@ -898,6 +898,21 @@ test "pruneTemps removes old random temps and nothing else" {
     try testing.expectError(error.BadPathName, airlock.pruneTemps(h.io(), s.dir(), "a/", .{}));
 }
 
+test "pruneTemps leaves a temp its writer gave an old file's times" {
+    if (!is_tested_os) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    const io = testing.io;
+    var p = try airlock.create(io, s.dir(), "a", .{});
+    defer p.discard(io);
+    try p.file().writePositionalAll(io, "from an archive", 0);
+    try p.file().setTimestamps(io, .{ .modify_timestamp = .{ .new = .{ .nanoseconds = 1_000_000_000 * 1_000_000_000 } } });
+    try testing.expectEqual(@as(u32, 0), try airlock.pruneTemps(io, s.dir(), ".", .{}));
+    _ = try p.commit(io, .{});
+    var buffer: [32]u8 = undefined;
+    try testing.expectEqualStrings("from an archive", s.read("a", &buffer).?);
+}
+
 test "pruneTemps lists a directory its caller opened without iteration" {
     if (!is_tested_os) return error.SkipZigTest;
     // Opened as `std.testing.tmpDir(.{})` opens it: on Linux an `O_PATH` handle, whose own

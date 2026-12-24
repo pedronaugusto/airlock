@@ -155,8 +155,9 @@ one a process created and died before syncing is not, and `sync_existing` syncs
 the names that were there too. `symLink` points a name at a target in one rename: a
 temp link next to it, made durable before it replaces the name. `pruneTemps`
 removes the random temps a crash or a kill left, by prefix and age, and nothing
-else: only names a random temp can have, last modified long enough ago that no
-other process is still writing them.
+else: only names a random temp can have, left untouched long enough that no
+other process is still making them. The age counts from the later of the
+modification and the change time, so a temp given an old file's times stays.
 
 `resolve` takes a path from untrusted input, an archive's member or a patch's
 file, and resolves it beneath a root directory: no absolute path, no `..`, and

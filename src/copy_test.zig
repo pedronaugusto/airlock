@@ -203,6 +203,23 @@ test "on Darwin a temp named for its destination is copied, however long the nam
     }
 }
 
+test "a clone of an old file, not yet committed, is no leftover to prune" {
+    if (!is_darwin) return error.SkipZigTest;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try source(io, tmp.dir, "src", 3000, 8);
+    try airlock.setTimes(io, tmp.dir, "src", .{ .modify_timestamp = .{ .new = .{ .nanoseconds = 1_000_000_000 * 1_000_000_000 } } });
+    const from = try tmp.dir.openFile(io, "src", .{});
+    defer from.close(io);
+    var p = try airlock.create(io, tmp.dir, "dst", .{});
+    defer p.discard(io);
+    try testing.expectEqual(.clone, try p.copyFrom(io, from, .{}));
+    try testing.expectEqual(@as(u32, 0), try airlock.pruneTemps(io, tmp.dir, ".", .{}));
+    _ = try p.commit(io, .{});
+    try expectSame(io, tmp.dir, "src", "dst");
+}
+
 const seam = @import("airlock.testing");
 const Seam = seam.Seam;
 const is_linux = builtin.target.os.tag == .linux;
