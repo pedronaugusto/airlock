@@ -370,3 +370,23 @@ test "a handle closed through a seam's Io, by std or by its aegis owner, is the 
     dir.deinit(io);
     try expectCalls(h, &.{ .close, .close, .close });
 }
+
+test "a busy deadline of the longest duration never passes" {
+    const platform = @import("platform.zig");
+    const h = try Seam.create(testing.allocator, testing.io, .{ .clock = true });
+    defer h.destroy();
+    var task: struct {
+        io: Io,
+        waited: anyerror!bool = false,
+
+        pub fn run(t: *@This()) void {
+            var backoff: platform.Backoff = .start(t.io, .max);
+            for (0..64) |_| {
+                t.waited = backoff.wait(t.io);
+                if (!(t.waited catch false)) return;
+            }
+        }
+    } = .{ .io = h.io() };
+    try h.drive(testing.io, &task);
+    try testing.expect(try task.waited);
+}

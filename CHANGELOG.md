@@ -25,6 +25,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `rename`, `renamePreserve`, `remove`, `makePath`, `symLink` and `syncDir` on such a file system report the refused sync as `Pending.commit` does: a name changed there is `.ordered`, `syncDir` is `.none`, and `symLinkOrRefuse` is `error.LevelUnavailable`. They were `error.PublishedNotDurable` or `error.NoDevice`.
 - `Batch.commit` on Windows waits up to `busy_deadline` for a file it opens to sync, one `keep_existing` kept or one added by `addPath`, when another process holds it, and `syncPath` up to 2 s. It was `error.FileBusy` at once.
 - Two syncs of one read-only file at once on Windows, by `Batch.commit` or `syncPath`, are both made. One of them could be `error.AccessDenied`.
+- A `busy_deadline` of `std.Io.Duration.max` on Windows retries for as long as it takes. It overflowed: a panic in a safe build, no retry in the others.
 - `Batch.failure` after a cancel that lands while a commit waits for its concurrent syncs is the first entry of that group, with `error.Canceled`.
 - `rename` and `renamePreserve` of a directory whose name is given with a separator at its end (`b/y/`) sync the directory that holds the name.
 - `symLink` on Windows removes the name it made when the link cannot be, as for a user without the right to create links (`error.PermissionDenied`), and says in `Diagnostics.left` when it could not.

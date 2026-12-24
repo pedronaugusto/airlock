@@ -326,27 +326,29 @@ pub fn flushDir(io: Io, blocking: ?*Blocking, flush: ?sys.Handle, subject: ?[]co
 /// capped at 100 ms, each scaled by a random factor in [0.5, 1.5). Sleeps
 /// are `io.sleep`, so a cancel ends them and a test clock drives them.
 pub const Backoff = struct {
-    deadline: Io.Timestamp,
+    deadline: Awake,
     /// The next wait before its jitter, in whole milliseconds.
     next: Millis,
 
+    /// A `limit` past what the clock can say, `Io.Duration.max`, is no
+    /// deadline.
     pub fn start(io: Io, limit: Io.Duration) Backoff {
-        return .{ .deadline = Io.Timestamp.now(io, .awake).addDuration(limit), .next = first_wait };
+        const now: Awake = .fromTimestamp(Io.Timestamp.now(io, .awake), .exact);
+        return .{ .deadline = now.saturatingAdd(.fromIoDuration(limit, .exact)), .next = first_wait };
     }
 
     /// Sleeps before the next try and returns true, or returns false once
     /// the deadline has passed.
     pub fn wait(b: *Backoff, io: Io) Io.Cancelable!bool {
         const now: Awake = .fromTimestamp(Io.Timestamp.now(io, .awake), .exact);
-        const deadline: Awake = .fromTimestamp(b.deadline, .exact);
-        if (now.compare(deadline) != .lt) return false;
+        if (now.compare(b.deadline) != .lt) return false;
         var bytes: [2]u8 = undefined;
         io.random(&bytes);
         // Per mille of the next wait, 500 to 1499: so many microseconds for
         // each of its milliseconds.
         const jitter = 500 + @as(i64, std.mem.readInt(u16, &bytes, .little) % 1000);
         const scaled: Span = aegis.units.Duration(.microsecond, i64).fromRaw(jitter).saturatingMul(b.next.raw()).convert(.nanosecond, i96, .exact);
-        const left = now.saturatingDurationTo(deadline);
+        const left = now.saturatingDurationTo(b.deadline);
         const nap = if (scaled.compare(left) == .lt) scaled else left;
         try io.sleep(nap.toIoDuration(), .awake);
         const doubled = b.next.saturatingMul(2);
