@@ -26,6 +26,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Batch.commit` on Windows waits up to `busy_deadline` for a file it opens to sync, one `keep_existing` kept or one added by `addPath`, when another process holds it, and `syncPath` up to 2 s. It was `error.FileBusy` at once.
 - Two syncs of one read-only file at once on Windows, by `Batch.commit` or `syncPath`, are both made. One of them could be `error.AccessDenied`.
 - A `busy_deadline` of `std.Io.Duration.max` on Windows retries for as long as it takes. It overflowed: a panic in a safe build, no retry in the others.
+- A cancel an `airlock.testing` plan puts at a temp's `close` over a simulation closes the simulated file. It was closed on the real system, where the number is no descriptor of the program's.
 - `Batch.failure` after a cancel that lands while a commit waits for its concurrent syncs is the first entry of that group, with `error.Canceled`.
 - `rename` and `renamePreserve` of a directory whose name is given with a separator at its end (`b/y/`) sync the directory that holds the name.
 - `symLink` on Windows removes the name it made when the link cannot be, as for a user without the right to create links (`error.PermissionDenied`), and says in `Diagnostics.left` when it could not.

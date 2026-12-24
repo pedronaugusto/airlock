@@ -360,7 +360,9 @@ fn syncFileRange(fd: posix.fd_t, offset: u64, len: u64) usize {
 pub const close = if (!is_windows) closeImpl else @compileError("close is POSIX's: a Windows handle is released by its owner");
 
 fn closeImpl(io: Io, handle: Handle, path: ?[]const u8) Io.File.SyncError!void {
-    const e: posix.E = switch (decide(io, .close, path) catch .system) {
+    // A cancel a plan puts here answers nothing: the handle goes all the
+    // same, where `release` lets one go.
+    const e: posix.E = switch (decide(io, .close, path) catch return closeRouted(io, handle)) {
         .code => |code| blk: {
             // The hook decided what close says; the descriptor still goes,
             // exactly once.

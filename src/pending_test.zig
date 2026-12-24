@@ -866,3 +866,22 @@ test "Windows: a read-only file is removed where a file system has no POSIX dele
     _ = try airlock.remove(h.io(), s.dir(), "a", .{});
     try expectContents(&s, "a", null);
 }
+
+test "over a simulation a cancel planned at a temp's close closes the simulated file" {
+    const shakedown = @import("shakedown");
+    const sim = try shakedown.Sim.init(testing.allocator, .{ .fs = .{} });
+    defer sim.deinit();
+    const Run = struct {
+        fn run(base: Io, fs: *shakedown.Sim.Fs) !void {
+            const h = try Seam.create(testing.allocator, base, .{ .plan = &.{.{ .at = .{ .nth = .{ .call = .close, .n = 1 } }, .fault = .canceled }} });
+            defer h.destroy();
+            const io = h.io();
+            var p = try airlock.create(io, Io.Dir.cwd(), "a", .{});
+            defer p.discard(io);
+            const handle = p.file().handle;
+            _ = try p.commit(io, .{});
+            try testing.expectError(error.BadHandle, fs.flush(handle, .data));
+        }
+    };
+    try testing.expect(sim.run(Run.run, .{ sim.io(), sim.fs() }) == .finished);
+}
