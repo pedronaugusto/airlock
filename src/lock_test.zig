@@ -46,6 +46,18 @@ test "a released lock leaves the file as it was" {
     try testing.expect(contents(io, tmp.dir, "config.lock", &buffer) == null);
 }
 
+test "a lock canceled as it writes its holder file leaves neither file" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const h = try seam.Seam.create(testing.allocator, testing.io, .{});
+    defer h.destroy();
+    try h.fio.setPlan(&.{.{ .at = .{ .nth = .{ .call = .fileWritePositional, .n = 1 } }, .fault = .{ .fail = error.Canceled } }});
+    var diagnostics: airlock.Diagnostics = .{};
+    try testing.expectError(error.Canceled, airlock.lock(h.io(), tmp.dir, "config", .{ .holder = .pid_file, .diagnostics = &diagnostics }));
+    for ([_][]const u8{ "config.lock", "config~pid.lock" }) |name| try testing.expectError(error.FileNotFound, tmp.dir.access(testing.io, name, .{}));
+    try testing.expectEqual(@as(?airlock.LeftError, null), diagnostics.left);
+}
+
 test "a lock with no holder file to remove leaves nothing to tell" {
     const io = testing.io;
     var tmp = testing.tmpDir(.{});

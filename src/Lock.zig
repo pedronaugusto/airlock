@@ -88,7 +88,8 @@ pub const HolderError = Io.File.OpenError || Io.File.WritePositionalError || Io.
 /// Takes `<path>.lock` in `dir`. `path` is borrowed until the lock ends.
 pub fn take(io: Io, dir: Io.Dir, path: []const u8, options: Options) Error!Lock {
     var lock: Lock = .{ .pending = try create(io, dir, path, options), .holder = .none };
-    errdefer lock.pending.discard(io);
+    // The holder file too: a cancel may land once it is made.
+    errdefer lock.release(io);
     lock.holder = try lock.mark(io, options.holder);
     // The holder file was written through the parent, which bound it here.
     return lock.move();
