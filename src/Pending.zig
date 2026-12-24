@@ -8,11 +8,13 @@
 //! it, publishes it, then syncs the directory that received the name.
 //! `discard` removes the temp; it is idempotent and meant for `defer`.
 const std = @import("std");
+const builtin = @import("builtin");
 const Io = std.Io;
 const Staged = @import("Staged.zig");
 const sys = @import("sys.zig");
 const aegis = @import("aegis");
 const assert = aegis.assert;
+const is_darwin = builtin.target.os.tag.isDarwin();
 
 const Pending = @This();
 
@@ -172,7 +174,7 @@ pub const Clone = enum {
 
 /// How a copy came to be: a clone shares the source's blocks until either
 /// is written; a copy went through std's file writer, which copies in the
-/// kernel where it can (`copy_file_range`, `fcopyfile`).
+/// kernel where Linux can (`copy_file_range`).
 pub const By = enum { clone, copy };
 
 /// How `copyFrom` fills a pending.
@@ -219,7 +221,11 @@ pub fn copyFrom(p: *Pending, io: Io, src: Io.File, options: CopyFromOptions) Cop
     var reader = src.reader(io, &.{});
     var buffer: [16 * 1024]u8 = undefined;
     var out = p.file().writer(io, &buffer);
-    const limit: Io.Limit = if (options.limit) |n| .limited64(n) else .unlimited;
+    // On Darwin std hands a copy with no limit to `fcopyfile`, which starts where the source's
+    // descriptor stands, not at the file's start, and says all of it was copied. A copy with a
+    // limit reads at positions of its own.
+    const most: u64 = if (is_darwin) std.math.maxInt(usize) - 1 else std.math.maxInt(usize);
+    const limit: Io.Limit = .limited64(@min(options.limit orelse most, most));
     const sent = out.interface.sendFileAll(&reader, limit) catch |err| return switch (err) {
         error.ReadFailed => readFailure(&reader),
         error.WriteFailed => writeFailure(&out),

@@ -142,6 +142,25 @@ test "a limit copies the source's first bytes, and a source shorter than it is E
     try testing.expectError(error.EndOfStream, p.copyFrom(io, from, .{ .limit = 20001 }));
 }
 
+test "a copy is of the whole source, wherever its descriptor stands" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try source(io, tmp.dir, "src", 3000, 9);
+    const from = try tmp.dir.openFile(io, "src", .{});
+    defer from.close(io);
+    var start: [1000]u8 = undefined;
+    try testing.expect(try from.readStreaming(io, &.{&start}) > 0);
+    // Part of it read, and then copied before.
+    for (0..2) |_| {
+        var p = try airlock.create(io, tmp.dir, "dst", .{});
+        defer p.discard(io);
+        try testing.expectEqual(.copy, try p.copyFrom(io, from, .{ .clone = .never, .size = 3000 }));
+        _ = try p.commit(io, .{});
+        try expectSame(io, tmp.dir, "src", "dst");
+    }
+}
+
 test "a copy whose bytes are not the size its stat gave is SourceChanged, and publishes nothing" {
     const io = testing.io;
     var tmp = testing.tmpDir(.{});
