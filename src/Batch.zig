@@ -190,6 +190,7 @@ pub fn addPath(b: *Batch, dir: Io.Dir, sub_path: []const u8) void {
 pub fn addPending(b: *Batch, io: Io, p: *Pending, publish: Pending.Publish) void {
     const staged = &p.staged;
     assert.invariant(staged.state == .open or staged.state == .synced, "Batch.addPending: the pending already ended or failed");
+    assert.invariant(staged.closed == null, "Batch.addPending: a closed lock is committed by the lock");
     b.push(.{ .kind = .pending, .pending = staged, .publish = publish });
     staged.dropParent(io);
 }

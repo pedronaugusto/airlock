@@ -1,9 +1,9 @@
 //! The state behind a `Pending`: a temp file in its destination's
 //! directory, and every step from its create to its publish. `Pending` is
-//! the public face of it; `Batch` drives the same steps for many at once.
-//! airlock's root does not export this type, so the steps a batch takes
-//! one by one (a sync recorded, a parent swapped, a rename alone) are not
-//! a caller's to take.
+//! the public face of it; `Batch` drives the same steps for many at once,
+//! and `Lock` lets one go between its sync and its rename. airlock's root
+//! does not export this type, so the steps those take one by one (a sync
+//! recorded, a parent swapped, a rename alone) are not a caller's to take.
 const Blocking = @import("Blocking.zig");
 const std = @import("std");
 const aegis = @import("aegis");
@@ -19,6 +19,7 @@ const level_mod = @import("level.zig");
 const Level = level_mod.Level;
 const Reached = level_mod.Reached;
 const Fallback = level_mod.Fallback;
+const SyncOptions = level_mod.SyncOptions;
 
 const Staged = @This();
 
@@ -55,6 +56,9 @@ in_place: bool = false,
 state: State = .open,
 /// What the temp's sync reached, for a retried commit too.
 file_reached: Reached = .none,
+/// What the temp is known again by, once `close` let go of its descriptor and
+/// its directory: `reopen` and `findToRemove` ask its name for it.
+closed: ?sys.Mark = null,
 /// `CreateOptions.writeback_bytes`, for the writer.
 writeback_bytes: u32 = 0,
 /// The writer `writer` hands out, once it has: from then on the staged
@@ -218,6 +222,7 @@ pub fn move(p: *Staged) Staged {
         .in_place = p.in_place,
         .state = p.state,
         .file_reached = p.file_reached,
+        .closed = p.closed,
         .writeback_bytes = p.writeback_bytes,
         .writer_state = null,
         .diagnostics = p.diagnostics,
@@ -482,6 +487,10 @@ pub const CommitOptions = struct {
 /// `Batch` syncs it.
 pub const Committed = struct { reached: Reached, kept: bool };
 
+/// What putting a temp's contents on the disk can fail with: the write of
+/// what its writer still holds, its sync, and its close.
+pub const ContentsError = Io.File.Writer.Error || Io.File.SyncError;
+
 pub const CommitError = platform.DirSyncError || Io.Dir.RenameError || sys.UnlinkError || Io.File.Writer.Error || error{
     /// `create_new`, and the name is taken. The temp is removed.
     PathAlreadyExists,
@@ -534,7 +543,7 @@ pub fn commit(p: *Staged, comptime fallback: Fallback, io: Io, options: CommitOp
 /// Flushes a writer in use. Any failure, a write's or a writeback's, is a
 /// failed sync, but a cancel: a canceled write wrote nothing, and the
 /// writer still holds its bytes.
-pub fn flushWriter(p: *Staged, io: Io) CommitError!void {
+pub fn flushWriter(p: *Staged, io: Io) ContentsError!void {
     if (p.cause) |cause| return p.poison(io, cause);
     const w = if (p.writer_state) |*active| active else return;
     w.interface.flush() catch {
@@ -562,18 +571,23 @@ fn fileMeets(reached: Reached, options: CommitOptions) bool {
 }
 
 fn syncTemp(p: *Staged, comptime fallback: Fallback, io: Io, options: CommitOptions) CommitErrorOf(fallback)!void {
-    const reached = platform.syncChain(io, options.blocking, p.tempFile().handle, fileLevel(options), options.barrier, p.tempName()) catch |err| switch (err) {
-        // EINTR and a cancel are not a failed sync: the kernel kept its state.
-        error.Canceled => return error.Canceled,
-        else => |e| return p.poison(io, e),
-    };
+    const reached = try p.syncContents(io, .{ .level = fileLevel(options), .barrier = options.barrier, .blocking = options.blocking });
     if (fallback == .refuse and !fileMeets(reached, options)) return error.LevelUnavailable;
     try p.markSynced(io, reached);
 }
 
+/// The sync of the open temp. One that fails poisons it.
+fn syncContents(p: *Staged, io: Io, options: SyncOptions) ContentsError!Reached {
+    return platform.syncChain(io, options.blocking, p.tempFile().handle, options.level, options.barrier, p.tempName()) catch |err| switch (err) {
+        // EINTR and a cancel are not a failed sync: the kernel kept its state.
+        error.Canceled => error.Canceled,
+        else => |e| p.poison(io, e),
+    };
+}
+
 /// Records what the temp's sync reached. POSIX closes the temp, checking
 /// `close` once: an NFS deferred write fails there.
-pub fn markSynced(p: *Staged, io: Io, reached: Reached) CommitError!void {
+pub fn markSynced(p: *Staged, io: Io, reached: Reached) ContentsError!void {
     p.file_reached = reached;
     p.moveTo(.synced);
     if (!is_windows) {
@@ -587,7 +601,7 @@ pub fn markSynced(p: *Staged, io: Io, reached: Reached) CommitError!void {
 }
 
 /// Marks the temp poisoned, removes it, and returns `cause`.
-fn poison(p: *Staged, io: Io, cause: anyerror) CommitError {
+fn poison(p: *Staged, io: Io, cause: anyerror) ContentsError {
     p.markFailed(io, cause);
     return @errorCast(cause);
 }
@@ -608,23 +622,31 @@ fn removeTemp(p: *Staged, io: Io) void {
     // waits for the task's next cancelation point.
     const protection = io.swapCancelProtection(.blocked);
     defer _ = io.swapCancelProtection(protection);
-    // Once a batch closed the parent, the temp is named from the caller's
-    // directory.
     var buffer: [Io.Dir.max_path_bytes]u8 = undefined;
-    const held_parent = p.parent.get();
-    const dir = if (held_parent) |d| d.handle else p.root.get().handle;
-    const name: ?[]const u8 = if (held_parent != null) p.tempName() else std.mem.print(&buffer, "{s}{s}", .{ p.dest[0..p.base_start], p.tempName() }) catch null;
+    const place = p.beside(&buffer, p.tempName());
     if (is_windows and p.file != null) {
         // By handle: the name is what a hook sees, and a route deletes by.
-        sys.dispose(io, p.tempFile().handle, dir, name orelse p.tempName()) catch |err| p.leave(sys.leftover(err));
+        const named = place orelse Place{ .dir = p.root.get(), .path = p.tempName() };
+        sys.dispose(io, p.tempFile().handle, named.dir.handle, named.path) catch |err| p.leave(sys.leftover(err));
         p.closeFile(io);
         return;
     }
     p.closeFile(io);
-    // A parent path and temp name together longer than a path may be: the
-    // temp cannot be named from the caller's directory.
-    const path = name orelse return p.leave(error.NameTooLong);
-    sys.unlink(io, dir, path) catch |err| p.leave(sys.leftover(err));
+    const named = place orelse return p.leave(error.NameTooLong);
+    sys.unlink(io, named.dir.handle, named.path) catch |err| p.leave(sys.leftover(err));
+}
+
+/// A name and the directory it is relative to.
+pub const Place = struct { dir: Io.Dir, path: []const u8 };
+
+/// Where `name`, in the destination's directory, is reached from: that
+/// directory while it is held, else the one the caller named the destination
+/// relative to, with the path to it written into `buffer`; null where the
+/// two together are longer than a path may be.
+pub fn beside(p: *Staged, buffer: *[Io.Dir.max_path_bytes]u8, name: []const u8) ?Place {
+    if (p.parent.get()) |dir| return .{ .dir = dir, .path = name };
+    const path = std.mem.print(buffer, "{s}{s}", .{ p.dest[0..p.base_start], name }) catch return null;
+    return .{ .dir = p.root.get(), .path = path };
 }
 
 /// Tells the caller's diagnostics, where it gave them, that a name the
@@ -836,6 +858,108 @@ pub fn discard(p: *Staged, io: Io) void {
     }
     p.finish(io);
     p.moveTo(.discarded);
+}
+
+// ---------------------------------------------------------------------
+// A temp closed between its sync and its rename
+// ---------------------------------------------------------------------
+
+/// What `close` can fail with.
+pub const CloseError = ContentsError || sys.StatIdError;
+
+/// Syncs the open temp at `options.level`, then closes it and the directory
+/// airlock opened for it, so that it holds no descriptor until `reopen` or
+/// `findToRemove`. A failed write, sync or close poisons it; any other
+/// failure, a cancel among them, leaves it open as it was.
+pub fn close(p: *Staged, io: Io, options: SyncOptions) CloseError!Reached {
+    assert.invariant(p.state == .open, "Staged.close: the temp is no longer open for writing");
+    try p.flushWriter(io);
+    // While the descriptor holds the file, its number is no other's.
+    const mark = try sys.markOf(io, p.tempFile().handle);
+    const reached = try p.syncContents(io, options);
+    try p.markSynced(io, reached);
+    p.closed = mark;
+    p.letGo(io);
+    return reached;
+}
+
+/// Closes what a closed temp's step opened, where the step left the temp in
+/// its place: a commit that failed before the rename.
+pub fn letGo(p: *Staged, io: Io) void {
+    if (p.closed == null or p.state != .synced) return;
+    p.closeFile(io);
+    p.dropParent(io);
+}
+
+/// What finding a closed temp can fail with.
+pub const FindError = sys.StatPathError || error{
+    /// The file at the lock's name is not the one the lock made: it was
+    /// removed, or another is there, which is left as it is. The lock has
+    /// ended, with nothing published.
+    LockLost,
+};
+
+/// What `reopen` can fail with.
+pub const ReopenError = sys.OpenDirError || FindError;
+
+/// Makes a closed temp ready for its commit: its directory open, and the
+/// file there known to be the one `close` closed, or `error.LockLost`. Any
+/// other failure leaves it closed as it was. Nothing for a temp that was
+/// never closed.
+pub fn reopen(p: *Staged, io: Io, busy: Io.Duration) ReopenError!void {
+    const mark = p.closed orelse return;
+    if (p.state != .synced) return;
+    errdefer p.letGo(io);
+    if (p.parent == .closed) p.parent = held.Parent.open(io, p.root.get(), p.dest) catch |err| return switch (err) {
+        error.FileNotFound, error.NotDir => p.lose(io),
+        else => |e| e,
+    };
+    return p.find(io, mark, .rename, busy);
+}
+
+/// Readies a closed temp for `discard`, which removes by name what this
+/// found there: the file `close` closed. Another file there stays, and one
+/// that could not be asked about is told to the diagnostics; either way the
+/// temp has then ended. It opens no directory, so a process with no
+/// descriptor to spare still removes its temps. Called with cancels blocked.
+pub fn findToRemove(p: *Staged, io: Io) void {
+    const mark = p.closed orelse return;
+    if (p.state != .synced) return;
+    p.find(io, mark, .delete, platform.default_busy_deadline) catch |err| switch (err) {
+        error.LockLost => {},
+        else => |e| {
+            p.leave(sys.leftover(sys.removalFailure(e)));
+            p.finish(io);
+            p.moveTo(.discarded);
+        },
+    };
+}
+
+/// Asks the closed temp's name for the file `mark` is of. On Windows that
+/// opens the file, and the handle asked is the one then renamed or removed;
+/// elsewhere both go by name, and a file put there in between is not seen.
+fn find(p: *Staged, io: Io, mark: sys.Mark, purpose: sys.OpenFor, busy: Io.Duration) FindError!void {
+    var buffer: [Io.Dir.max_path_bytes]u8 = undefined;
+    const place = p.beside(&buffer, p.tempName()) orelse return error.NameTooLong;
+    const there = p.markThere(io, place, purpose, busy) catch |err| return switch (err) {
+        error.FileNotFound, error.NotDir => p.lose(io),
+        else => |e| e,
+    };
+    if (!there.eql(mark)) return p.lose(io);
+}
+
+fn markThere(p: *Staged, io: Io, place: Place, purpose: sys.OpenFor, busy: Io.Duration) sys.StatPathError!sys.Mark {
+    if (!is_windows) return sys.markAt(io, place.dir.handle, place.path);
+    p.file = .init(.{ .handle = try platform.openFileFor(io, place.dir.handle, place.path, purpose, busy), .flags = .{ .nonblocking = false } });
+    errdefer p.closeFile(io);
+    return sys.markOf(io, p.tempFile().handle);
+}
+
+/// Ends a closed temp whose name holds another file, or none.
+fn lose(p: *Staged, io: Io) error{LockLost} {
+    p.finish(io);
+    p.moveTo(.discarded);
+    return error.LockLost;
 }
 
 // ---------------------------------------------------------------------

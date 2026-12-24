@@ -736,6 +736,29 @@ pub fn leftover(err: UnlinkError) LeftoverError {
     };
 }
 
+/// What a removal fails with where the file to remove could not be looked at
+/// or opened.
+pub fn removalFailure(err: StatPathError) UnlinkError {
+    return switch (err) {
+        error.FileNotFound => error.FileNotFound,
+        error.AccessDenied => error.AccessDenied,
+        error.PermissionDenied => error.PermissionDenied,
+        error.FileBusy => error.FileBusy,
+        error.IsDir => error.IsDir,
+        error.NotDir => error.NotDir,
+        error.SymLinkLoop => error.SymLinkLoop,
+        error.NameTooLong => error.NameTooLong,
+        error.BadPathName => error.BadPathName,
+        error.NetworkNotFound => error.NetworkNotFound,
+        error.ReadOnlyFileSystem => error.ReadOnlyFileSystem,
+        error.NoSpaceLeft => error.NoSpaceLeft,
+        error.InputOutput => error.FileSystem,
+        error.Canceled => error.Canceled,
+        error.SystemResources => error.SystemResources,
+        else => error.Unexpected,
+    };
+}
+
 fn unlinkatRaw(dir: posix.fd_t, path: [*:0]const u8) if (is_linux) usize else c_int {
     if (is_linux) return linux.unlinkat(dir, path, 0);
     return std.c.unlinkat(dir, path, 0);
@@ -1019,6 +1042,97 @@ pub fn statIdPath(io: Io, dir: Handle, sub_path: []const u8, follow: bool) StatP
     return .{ .volume = .fromRaw(unsigned(buf.dev)), .file = unsigned(buf.ino) };
 }
 
+/// What tells a file its holder closed from another one found later under its
+/// name. A file system may give a file's number to the next file made once the
+/// first is gone and no descriptor holds it (ext4 does at once), so the moment
+/// it was made counts too, where the system keeps one. Windows numbers a file
+/// with its record's sequence, and gives a new file the creation time of one
+/// just removed from its name, so there the number alone tells.
+pub const Mark = struct {
+    id: Id,
+    birth: ?Io.Timestamp,
+
+    pub fn eql(a: Mark, b: Mark) bool {
+        if (a.id.volume != b.id.volume or a.id.file != b.id.file) return false;
+        const born = a.birth orelse return b.birth == null;
+        return born.nanoseconds == (b.birth orelse return false).nanoseconds;
+    }
+};
+
+fn statxMarkRaw(dir: posix.fd_t, path: [*:0]const u8, flags: u32, buf: *linux.Statx) usize {
+    return linux.statx(dir, path, flags, .{ .INO = true, .BTIME = true }, buf);
+}
+
+fn markOfStatx(buf: *const linux.Statx) Io.UnexpectedError!Mark {
+    if (!buf.mask.INO) return error.Unexpected;
+    return .{
+        .id = .{ .volume = linuxVolume(buf.dev_major, buf.dev_minor), .file = buf.ino },
+        .birth = if (buf.mask.BTIME) timestamp(buf.btime.sec, buf.btime.nsec) else null,
+    };
+}
+
+fn markOfStat(buf: posix.Stat) Mark {
+    return .{
+        .id = .{ .volume = .fromRaw(unsigned(buf.dev)), .file = unsigned(buf.ino) },
+        .birth = birthOf(buf),
+    };
+}
+
+/// The creation time a POSIX stat carries, where the platform's has one.
+fn birthOf(buf: posix.Stat) ?Io.Timestamp {
+    if (!@hasDecl(posix.Stat, "birthtime")) return null;
+    const birth = buf.birthtime();
+    return timestamp(birth.sec, birth.nsec);
+}
+
+/// The mark of an open handle, to know its file by once it is closed.
+pub fn markOf(io: Io, handle: Handle) StatIdError!Mark {
+    if (is_windows) return .{ .id = try statIdWindows(io, handle), .birth = null };
+    if (is_linux) {
+        var buf = std.mem.zeroes(linux.Statx);
+        const e = switch (try retrying(io, .stat_id, null, statxMarkRaw, .{ handle, "", linux.AT.EMPTY_PATH, &buf })) {
+            .code => |c| c,
+            .route => |route| return .{ .id = routedId(try fileOf(handle).stat(route.io)), .birth = null },
+        };
+        if (e != .SUCCESS) return statFailure(e);
+        return markOfStatx(&buf);
+    }
+    var buf = std.mem.zeroes(posix.Stat);
+    const e = switch (try retrying(io, .stat_id, null, fstatRaw, .{ handle, &buf })) {
+        .code => |c| c,
+        .route => |route| return .{ .id = routedId(try fileOf(handle).stat(route.io)), .birth = null },
+    };
+    if (e != .SUCCESS) return statFailure(e);
+    return markOfStat(buf);
+}
+
+/// The mark of what `sub_path` names in `dir`, a link itself and not what it
+/// leads to. POSIX's: on Windows the file is opened, and `markOf` asks its
+/// handle, which is then the one renamed or removed.
+pub const markAt = if (!is_windows) markAtImpl else @compileError("markAt is POSIX's: on Windows the file is opened and markOf asks its handle");
+
+fn markAtImpl(io: Io, dir: Handle, sub_path: []const u8) StatPathError!Mark {
+    const path = try posixPath(sub_path);
+    if (is_linux) {
+        var buf = std.mem.zeroes(linux.Statx);
+        const flags: u32 = linux.AT.SYMLINK_NOFOLLOW;
+        const e = switch (try retrying(io, .stat_id, sub_path, statxMarkRaw, .{ dir, &path, flags, &buf })) {
+            .code => |c| c,
+            .route => |route| return .{ .id = routedId(try dirOf(dir).statFile(route.io, sub_path, .{ .follow_symlinks = false })), .birth = null },
+        };
+        if (e != .SUCCESS) return statPathFailure(e);
+        return markOfStatx(&buf);
+    }
+    var buf = std.mem.zeroes(posix.Stat);
+    const flags: u32 = std.c.AT.SYMLINK_NOFOLLOW;
+    const e = switch (try retrying(io, .stat_id, sub_path, fstatatRaw, .{ dir, &path, &buf, flags })) {
+        .code => |c| c,
+        .route => |route| return .{ .id = routedId(try dirOf(dir).statFile(route.io, sub_path, .{ .follow_symlinks = false })), .birth = null },
+    };
+    if (e != .SUCCESS) return statPathFailure(e);
+    return markOfStat(buf);
+}
+
 fn statPathFailure(e: posix.E) StatPathError {
     return switch (e) {
         .NOENT => error.FileNotFound,
@@ -1184,10 +1298,7 @@ pub fn statPath(io: Io, dir: Handle, sub_path: []const u8, follow: bool) StatPat
         .permissions = permissionsOfMode(mode),
         .mtime = timestamp(mtime.sec, mtime.nsec),
         .ctime = timestamp(ctime.sec, ctime.nsec),
-        .birth = if (@hasDecl(posix.Stat, "birthtime")) birth: {
-            const b = buf.birthtime();
-            break :birth timestamp(b.sec, b.nsec);
-        } else null,
+        .birth = birthOf(buf),
         .inode = unsigned(buf.ino),
         .device = unsigned(buf.dev),
         .uid = @intCast(buf.uid),
@@ -2400,21 +2511,7 @@ pub fn unlinkUnmadeLinkWindows(io: Io, root: windows.HANDLE, name: []const u8) L
 }
 
 fn unlinkWindows(io: Io, root: windows.HANDLE, name: []const u8, removes: Removes) UnlinkError!void {
-    const handle = openFileWindows(io, root, name, .delete) catch |err| return switch (err) {
-        error.FileNotFound => error.FileNotFound,
-        error.AccessDenied => error.AccessDenied,
-        error.PermissionDenied => error.PermissionDenied,
-        error.FileBusy => error.FileBusy,
-        error.IsDir => error.IsDir,
-        error.NotDir => error.NotDir,
-        error.NameTooLong => error.NameTooLong,
-        error.BadPathName => error.BadPathName,
-        error.NetworkNotFound => error.NetworkNotFound,
-        error.ReadOnlyFileSystem => error.ReadOnlyFileSystem,
-        error.Canceled => error.Canceled,
-        error.SystemResources => error.SystemResources,
-        else => error.Unexpected,
-    };
+    const handle = openFileWindows(io, root, name, .delete) catch |err| return removalFailure(err);
     defer release(io, handle);
     // A route deletes by name, which takes no directory.
     if (removes == .file and !isRouted(io) and try isDirectoryNt(handle)) return error.IsDir;

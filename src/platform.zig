@@ -381,9 +381,15 @@ pub fn syncPath(io: Io, dir: Io.Dir, sub_path: []const u8, options: SyncOptions)
 /// out.
 pub fn openFileSync(io: Io, dir: sys.Handle, sub_path: []const u8, busy: Io.Duration) sys.OpenFileError!sys.Handle {
     if (!is_windows) return sys.openFile(io, dir, sub_path);
+    return openFileFor(io, dir, sub_path, .sync, busy);
+}
+
+/// Windows: the file at `sub_path` in `dir` opened for `purpose`, tried again
+/// while another process holds it, until `busy` runs out.
+pub fn openFileFor(io: Io, dir: sys.Handle, sub_path: []const u8, purpose: sys.OpenFor, busy: Io.Duration) sys.OpenFileError!sys.Handle {
     var backoff: Backoff = .start(io, busy);
     while (true) {
-        return sys.openFile(io, dir, sub_path) catch |err| switch (err) {
+        return sys.openFileWindows(io, dir, sub_path, purpose) catch |err| switch (err) {
             error.FileBusy => if (try backoff.wait(io)) continue else return error.FileBusy,
             else => |e| return e,
         };

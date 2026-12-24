@@ -182,6 +182,19 @@ refusal records, without fabricated latencies.
   holder file (`<path>~pid.lock`, `core.lockfilePid`), committed as the new file or released. A held lock is
   `error.LockHeld`; a stale one is reported, never broken, because breaking a lock on a guess (a reused pid,
   another host) loses data. Advisory locks stay std's (`File.Lock`).
+- **A lock is closed by the lock, once, when the caller says it is written.** `Lock.close` syncs and lets go of the
+  file and its directory; `commit` and `release` then go by name. It is not done unasked, because a lock is written
+  through its file as well as its writer and only the caller knows the last write; and it is not a batch's, because
+  held locks end one at a time, between other work, and some are released. An open descriptor kept the file's number
+  from being given to another file; exclusive creation keeps the name only against those who respect it. So a closed
+  lock keeps the file's volume, number and creation time, and asks the name for them before it renames or removes:
+  the number alone would not do, as ext4 gives a removed file's number to the next one made. (A file given that
+  number within the clock tick the lock was made in is not told apart.) Windows asks the handle
+  it then renames or deletes by, so nothing comes between. Elsewhere there is no rename by descriptor, and a file put
+  there between the question and the rename is taken for the lock's, as one is with an open lock. Where the file
+  system keeps no creation time (some network and FUSE mounts, Linux before it had one there) the number alone is
+  asked, and where numbers change while a file is closed, a closed lock can be `error.LockLost` though nobody touched
+  it. Release opens no directory on POSIX: a program that ran out of descriptors must still remove its locks.
 - **Refusal is a call of its own.** Only the `...OrRefuse` calls hold `LevelUnavailable` in their error sets, and
   on Darwin and Windows they fail before anything is published (on Linux a directory sync's refusal is seen only
   after the rename). Every other call degrades and says so in `Reached`: a call that cannot refuse has no error to

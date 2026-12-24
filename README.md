@@ -149,6 +149,16 @@ only a pending that is `open` or `synced`. After a sync the temp is closed on
 POSIX, and a descriptor number that is no longer ours may already belong to
 another file.
 
+A `Lock` holds its file and that file's directory open while it is written. A
+program that takes hundreds before it commits the first closes each once it is
+written: `Lock.close` syncs the file at the level given and lets both
+descriptors go, and `<path>.lock` alone holds the lock until `commit` or
+`release`. Those look at the name first. When the file there is not the one the
+lock made, by its number and, where the system keeps one, its creation time, it
+is left as it is: the commit is `error.LockLost` with nothing published, and
+the release removes nothing. A lock committed without a close makes no such
+call. `close` at `ordered` is enough for a commit at `data`.
+
 `makePath` creates the missing directories of a path and syncs the directory
 each new one went into, so a file published into the deepest one is not lost
 with a parent nobody synced; when a directory vanishes under it (a concurrent
@@ -276,8 +286,8 @@ batch writeouts, barriers, fallbacks and fences, goes through it.
 
 - One lock protocol, git's: `lock` takes `<path>.lock` exclusively, waits
   with git's backoff, names its holder as `core.lockfilePid` does, and is
-  committed as the new file or released. A lock airlock did not take is
-  reported (`lockHolder`), never broken: pids are reused, and a lock on a
+  committed as the new file or released, open or closed. A lock airlock did not
+  take is reported (`lockHolder`), never broken: pids are reused, and a lock on a
   network filesystem may be another host's. No leases broken on a timer,
   and advisory locks are `std.Io.File.Lock`'s.
 - No write-ahead log, group commit or record framing: airlock syncs, it does
@@ -332,8 +342,8 @@ the barrier counts above. They fault each call with the classes of error it can
 meet: a refusal, `EIO`, `ENOSPC`, `EACCES`, `EINTR`, a cancel and, on Windows, a
 sharing violation and a pending delete. shakedown's `everyFault` runs every one
 of those at every step of a sync, a replace in each publish mode, a rename, one
-that preserves, a remove, a link swap, a `makePath`, a copy, a lock's commit and
-a batch with a fence, and checks that the destination is old or new and never
+that preserves, a remove, a link swap, a `makePath`, a copy, a lock's commit,
+a closed lock's commit and release and a batch with a fence, and checks that the destination is old or new and never
 torn, that no temp is left, that a failed sync is never followed by another sync
 of that file, that what was reported is no more than a crash model proves, and that no crash state shows a rename after
 a fence without those before it. The model replays a run's calls against each

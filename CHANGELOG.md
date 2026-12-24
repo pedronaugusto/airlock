@@ -6,8 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Breaking
+
+- `Lock.commit` fails with `Lock.CommitError`, `Pending.CommitError` with `error.LockLost` and the errors of opening the lock's directory and looking at its file again, which only a lock closed by `Lock.close` meets. One call commits an open lock and a closed one, so its set is the wider. Migration: a function that returns what `Lock.commit` fails with names `Lock.CommitError` where it named `Pending.CommitError`, and a `switch` over the whole set gains an arm for `error.LockLost`.
+- `Lock.pending` is private: a closed lock is committed and released by the lock. `Batch.addPending` of a closed lock's stops the program.
+
 ### Added
 
+- `Lock.close(io, options)` (`Lock.CloseError`): ends the writing of a lock and keeps it held with no descriptor. The writer is flushed, the lock file synced at `options.level` and closed with its directory, and `<path>.lock` holds the lock until `commit` or `release`, which find it by its name: a program holds hundreds of locks under a small descriptor limit, where each took two (one directly in the directory given, one). A file at that name that is not the lock's own is left alone, `error.LockLost` from `commit`. A closed lock whose commit fails before the rename is closed again. A lock never closed makes the calls it made.
 - `windowsEscapes(path)`: `escapes` by the Windows rules on every host, for a reader of archives whose names may be unpacked on another system. `\` separates, and a drive letter, a stream, a component Windows strips and a device name escape. The device names are `CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, and `COM` or `LPT` with a digit or a superscript one, two or three, with any extension and spaces before it. `Escaped`, what it and `escapes` return, is public by name.
 - `renamePreserve(io, old_dir, old, new_dir, new, options)` (`RenamePreserveError`): a rename only where nothing is at the new name, synced as `rename` syncs. Whatever is there, a directory, a dangling link and the file itself included, stays, and the call is `error.PathAlreadyExists` on every host. One step where the system has it (`renameat2(NOREPLACE)`, `renameatx_np(RENAME_EXCL)`, a Windows rename that does not replace), a hard link and a removal where it does not, and `error.OperationUnsupported` with nothing changed where there are no hard links either. On Windows a read-only file is renamed, where `std.Io.Dir.renamePreserve` gives `error.AccessDenied`.
 - `renamePreserveUnsynced(io, old_dir, old, new_dir, new, busy_deadline)` (`RenamePreserveUnsyncedError`): the same rename with no sync after it, as `renameUnsynced` is `rename`'s.

@@ -159,7 +159,8 @@ pub const pruneTemps = names.pruneTemps;
 pub const Batch = @import("Batch.zig");
 
 /// git's lock-file protocol: `<path>.lock` taken exclusively, with git's
-/// backoff and holder file, committed as the new `<path>` or released.
+/// backoff and holder file, committed as the new `<path>` or released;
+/// `Lock.close` holds one between its writing and its end with no descriptor.
 pub const Lock = @import("Lock.zig");
 pub const LockOptions = Lock.Options;
 pub const LockError = Lock.Error;

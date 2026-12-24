@@ -2,7 +2,9 @@
 //! created exclusively and waited for with git's backoff, optionally named by
 //! a holder file (`core.lockfilePid`'s `<path>~pid.lock`), and ended by a
 //! commit that replaces `<path>` with what was written to the lock, or by a
-//! release that leaves `<path>` as it was. A lock this process did not take
+//! release that leaves `<path>` as it was. Between its last write and its
+//! end a lock may be closed: its bytes synced and its descriptors let go, so
+//! a program holds as many as it likes. A lock this process did not take
 //! is never removed: `heldBy` says what it names, and whether that holder
 //! still runs is the caller's to ask (pids are reused, and a lock on a
 //! network filesystem may be another host's).
@@ -15,10 +17,11 @@ const Staged = @import("Staged.zig");
 const sys = @import("sys.zig");
 const pid = @import("pid.zig");
 const diagnostics_mod = @import("diagnostics.zig");
+const level = @import("level.zig");
 
 const Lock = @This();
 
-/// The lock file, which is also the new contents of `<path>`.
+/// Private: the lock file, which is also the new contents of `<path>`.
 pending: Pending,
 /// Whether the holder file beside the lock is as `Options.holder` asked.
 holder: Marked,
@@ -85,7 +88,17 @@ pub const HolderError = Io.File.OpenError || Io.File.WritePositionalError || Io.
     NameTooLong,
 };
 
-/// Takes `<path>.lock` in `dir`. `path` is borrowed until the lock ends.
+/// What `close` can fail with.
+pub const CloseError = Staged.CloseError || error{
+    /// An earlier write or sync failed; only `release` is valid.
+    Poisoned,
+};
+
+/// What `commit` can fail with.
+pub const CommitError = Pending.CommitError || Staged.ReopenError;
+
+/// Takes `<path>.lock` in `dir`. `path` and `dir` are borrowed until the lock
+/// ends.
 pub fn take(io: Io, dir: Io.Dir, path: []const u8, options: Options) Error!Lock {
     var lock: Lock = .{ .pending = try create(io, dir, path, options), .holder = .none };
     // The holder file too: a cancel may land once it is made.
@@ -110,23 +123,68 @@ pub fn writer(l: *Lock, io: Io, buffer: []u8) *Io.Writer {
     return l.pending.writer(io, buffer);
 }
 
+/// Ends the writing and keeps the lock: what `writer` holds is written, the
+/// lock file synced at `options.level` and closed, and its directory with it.
+/// git's `close_lock_file_gently`, with the sync git makes before it. The lock
+/// is held on by its file alone, with no descriptor, until `commit` or
+/// `release`. Returns what the sync reached, which the commit does not make
+/// again: for a commit at `data`, `ordered` is enough here, as `commit` itself
+/// orders the file and leaves the device's flush to the directory.
+///
+/// A write, sync or close that fails gives the lock up at once, its file
+/// removed, and only `release` is valid after it. Any other failure, a
+/// cancel among them, leaves the lock open as it was. Once, while the lock is
+/// open: a call after that stops the program in every build.
+pub fn close(l: *Lock, io: Io, options: level.SyncOptions) CloseError!level.Reached {
+    if (l.pending.state() == .poisoned) return error.Poisoned;
+    // The failed sync removed the lock. Its holder file goes after it, for
+    // until the sync failed the lock was held: at worst it is that of a
+    // process that took the lock in between, whose holder is then not named.
+    errdefer if (l.pending.state() == .poisoned) l.unmark(io);
+    return l.pending.staged.close(io, options);
+}
+
 /// Replaces `<path>` with what was written to the lock, at `options.level`,
 /// as `Pending.commit` does: git's `commit_lock_file`. The lock ends.
-pub fn commit(l: *Lock, io: Io, options: Pending.CommitOptions) Pending.CommitError!Pending.Committed {
+///
+/// A closed lock is looked for by its name first, in its directory, opened
+/// again: `error.LockLost` when the file there is not the one `take` made,
+/// which is left alone. A closed lock whose commit fails before the rename is
+/// closed again, to commit once more or release. A lock never closed is not
+/// asked about: its commit makes the calls `Pending.commit` makes and no
+/// other.
+pub fn commit(l: *Lock, io: Io, options: Pending.CommitOptions) CommitError!Pending.Committed {
+    const staged = &l.pending.staged;
+    try staged.reopen(io, options.busy_deadline);
+    errdefer staged.letGo(io);
     // While the lock still holds the directory open: the commit closes it.
-    l.unmark(io);
+    if (l.isHeld()) l.unmark(io);
     return l.pending.commit(io, options);
 }
 
 /// Gives the lock up, `<path>` as it was: git's `rollback_lock_file`. Safe
-/// after `commit`, so `defer lock.release(io)` is the shape.
+/// after `commit`, so `defer lock.release(io)` is the shape. A closed lock is
+/// removed only where its name still holds the file `take` made: another
+/// writer's stays. One that cannot be asked about stays too, and
+/// `Options.diagnostics` says why.
 pub fn release(l: *Lock, io: Io) void {
-    const held = switch (l.pending.state()) {
-        .open, .synced, .poisoned => true,
-        .published, .kept, .discarded => false,
-    };
-    if (held) l.unmark(io);
+    // As the removals themselves: a cancel that landed between them would
+    // leave the lock behind.
+    const protection = io.swapCancelProtection(.blocked);
+    defer _ = io.swapCancelProtection(protection);
+    l.pending.staged.findToRemove(io);
+    if (l.isHeld()) l.unmark(io);
     l.pending.discard(io);
+}
+
+/// Whether the lock file is still this lock's: neither ended nor given up by
+/// a failed sync, after which what is at the holder file's name may be
+/// another's.
+fn isHeld(l: *const Lock) bool {
+    return switch (l.pending.state()) {
+        .open, .synced => true,
+        .poisoned, .published, .kept, .discarded => false,
+    };
 }
 
 const Span = aegis.units.Duration(.nanosecond, i96);
@@ -243,12 +301,9 @@ fn markAs(l: *Lock, io: Io, holder: Holder) HolderError!Marked {
 /// writes or removes it.
 fn unmark(l: *Lock, io: Io) void {
     const staged = &l.pending.staged;
-    // A failed sync removed the lock and let its directory go, whose
-    // descriptor may now be another's. A commit removed the holder file
-    // before it; one left beside no lock is harmless, as above.
-    const parent = staged.parent.get() orelse return;
     const holder_name = holderName(staged.baseName()) orelse return;
-    const name = holder_name.constItems();
+    var buffer: [Io.Dir.max_path_bytes]u8 = undefined;
+    const place = staged.beside(&buffer, holder_name.constItems()) orelse return staged.leave(error.NameTooLong);
     // One left behind is read only beside a held lock, and the next lock
     // writes or removes it: told to the caller all the same. It goes
     // whatever the task is told: a cancel that landed here would be lost to
@@ -256,7 +311,7 @@ fn unmark(l: *Lock, io: Io) void {
     // cancelation point.
     const protection = io.swapCancelProtection(.blocked);
     defer _ = io.swapCancelProtection(protection);
-    parent.deleteFile(io, name) catch |err| staged.leave(sys.leftover(err));
+    place.dir.deleteFile(io, place.path) catch |err| staged.leave(sys.leftover(err));
 }
 
 /// What a held lock says of its holder.

@@ -1,5 +1,6 @@
 //! `lock`: git's lock-file protocol, its contention and backoff, the holder
-//! file byte for byte as git writes and reads it, and `Temp.suffix` under it.
+//! file byte for byte as git writes and reads it, a lock closed and ended by
+//! its name, and `Temp.suffix` under it.
 const std = @import("std");
 const builtin = @import("builtin");
 const testing = std.testing;
@@ -45,6 +46,197 @@ test "a released lock leaves the file as it was" {
     var buffer: [64]u8 = undefined;
     try testing.expectEqualStrings("old\n", contents(io, tmp.dir, "config", &buffer).?);
     try testing.expect(contents(io, tmp.dir, "config.lock", &buffer) == null);
+}
+
+test "three hundred closed locks hold no descriptor, and each is committed or released by its name" {
+    if (is_windows) return error.SkipZigTest;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const count = 300;
+    const dirs = 10;
+    var names: [count][16]u8 = undefined;
+    var paths: [count][]const u8 = undefined;
+    var locks: [count]airlock.Lock = undefined;
+    var taken: usize = 0;
+    defer for (locks[0..taken]) |*lock| lock.release(io);
+    const before = seam.openDescriptors();
+    for (&locks, &names, &paths, 0..) |*lock, *name, *path, i| {
+        path.* = std.mem.print(name, "d{d}/r{d}", .{ i % dirs, i }) catch unreachable; // unreachable: 16 bytes hold the name
+        if (i < dirs) try tmp.dir.createDirPath(io, path.*[0..2]);
+        lock.* = try airlock.lock(io, tmp.dir, path.*, .{});
+        taken += 1;
+        try lock.file().writePositionalAll(io, path.*, 0);
+        _ = try lock.close(io, .{ .level = .none });
+        try testing.expectEqual(before, seam.openDescriptors());
+    }
+    for (paths) |path| try testing.expectError(error.LockHeld, airlock.lock(io, tmp.dir, path, .{}));
+    for (&locks, paths, 0..) |*lock, path, i| {
+        if (i % 2 == 0) _ = try lock.commit(io, .{ .level = .none }) else lock.release(io);
+        try testing.expectEqual(before, seam.openDescriptors());
+        try testing.expectEqual(null, try airlock.lockHolder(io, tmp.dir, path));
+        var buffer: [64]u8 = undefined;
+        try testing.expectEqualDeep(if (i % 2 == 0) path else @as(?[]const u8, null), contents(io, tmp.dir, path, &buffer));
+    }
+}
+
+test "a closed lock is held by its file and its holder file until it ends" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "refs");
+    for ([_]Ending{ .commit, .release }) |ending| {
+        var lock = try airlock.lock(io, tmp.dir, "refs/main", .{ .holder = .pid_file });
+        defer lock.release(io);
+        var buffer: [64]u8 = undefined;
+        try lock.writer(io, &buffer).writeAll(@tagName(ending));
+        try testing.expect((try lock.close(io, .{})).atLeast(.data));
+        try testing.expectError(error.LockHeld, airlock.lock(io, tmp.dir, "refs/main", .{}));
+        try testing.expectEqual(sys.processId(), (try airlock.lockHolder(io, tmp.dir, "refs/main")).?.pid.?);
+        switch (ending) {
+            .commit => _ = try lock.commit(io, .{}),
+            .release => lock.release(io),
+        }
+        for ([_][]const u8{ "refs/main.lock", "refs/main~pid.lock" }) |name| try testing.expectError(error.FileNotFound, tmp.dir.access(io, name, .{}));
+        // What `writer` still held was written before the lock was closed.
+        try testing.expectEqualStrings("commit", contents(io, tmp.dir, "refs/main", &buffer).?);
+    }
+}
+
+test "a file put at a closed lock's name is not taken for the lock, and stays" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "config", .data = "old" });
+    for ([_]Ending{ .commit, .release }) |ending| {
+        var lock = try airlock.lock(io, tmp.dir, "config", .{});
+        defer lock.release(io);
+        try lock.file().writePositionalAll(io, "mine", 0);
+        _ = try lock.close(io, .{ .level = .none });
+        // Both files are there at once, so the two are never one number.
+        try tmp.dir.writeFile(io, .{ .sub_path = "other", .data = "theirs" });
+        try tmp.dir.rename("other", tmp.dir, "config.lock", io);
+        switch (ending) {
+            .commit => try testing.expectError(error.LockLost, lock.commit(io, .{})),
+            .release => {},
+        }
+        lock.release(io);
+        var buffer: [64]u8 = undefined;
+        try testing.expectEqualStrings("old", contents(io, tmp.dir, "config", &buffer).?);
+        try testing.expectEqualStrings("theirs", contents(io, tmp.dir, "config.lock", &buffer).?);
+        try tmp.dir.deleteFile(io, "config.lock");
+    }
+}
+
+test "a closed lock whose file or directory is gone is LockLost" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    for ([_][]const u8{ "refs/main.lock", "refs" }) |gone| {
+        try tmp.dir.createDirPath(io, "refs");
+        var diagnostics: airlock.Diagnostics = .{};
+        var lock = try airlock.lock(io, tmp.dir, "refs/main", .{ .diagnostics = &diagnostics });
+        defer lock.release(io);
+        _ = try lock.close(io, .{ .level = .none });
+        try tmp.dir.deleteTree(io, gone);
+        try testing.expectError(error.LockLost, lock.commit(io, .{}));
+        try testing.expectError(error.FileNotFound, tmp.dir.access(io, "refs/main", .{}));
+        try testing.expectEqual(@as(?airlock.LeftError, null), diagnostics.left);
+    }
+}
+
+test "a closed lock whose rename is denied is closed again, and committed without a second sync" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(testing.io, "refs");
+    const rename_call: seam.Call = if (is_windows) .win_rename_ex else .rename;
+    const denied: seam.Code = if (is_windows) .ACCESS_DENIED else .ACCES;
+    const h = try seam.Seam.create(testing.allocator, testing.io, .{ .plan = &.{seam.fail(rename_call, 1, denied)} });
+    defer h.destroy();
+    const io = h.io();
+    const before = seam.openDescriptors();
+    var lock = try airlock.lock(io, tmp.dir, "refs/main", .{});
+    defer lock.release(io);
+    try lock.file().writePositionalAll(io, "new", 0);
+    _ = try lock.close(io, .{});
+    try testing.expectError(error.AccessDenied, lock.commit(io, .{ .busy_deadline = .fromNanoseconds(0) }));
+    try testing.expectEqual(before, seam.openDescriptors());
+    try testing.expectError(error.LockHeld, airlock.lock(io, tmp.dir, "refs/main", .{}));
+    h.setPlan(&.{});
+    h.reset();
+    try testing.expect((try lock.commit(io, .{})).reached.atLeast(.data));
+    for ([_]seam.Call{ .sync_full, .sync_barrier, .sync_data, .sync_plain, .sync_writeout }) |call| try testing.expectEqual(0, h.count(call));
+    var buffer: [64]u8 = undefined;
+    try testing.expectEqualStrings("new", contents(testing.io, tmp.dir, "refs/main", &buffer).?);
+}
+
+test "a closed lock is released where no descriptor is left to open its directory" {
+    if (is_windows) return error.SkipZigTest;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(testing.io, "refs");
+    const h = try seam.Seam.create(testing.allocator, testing.io, .{});
+    defer h.destroy();
+    const io = h.io();
+    var lock = try airlock.lock(io, tmp.dir, "refs/main", .{ .holder = .pid_file });
+    defer lock.release(io);
+    _ = try lock.close(io, .{ .level = .none });
+    h.setPlan(&.{seam.always(.open_dir, .MFILE)});
+    try testing.expectError(error.ProcessFdQuotaExceeded, lock.commit(io, .{}));
+    try testing.expectEqual(sys.processId(), (try airlock.lockHolder(testing.io, tmp.dir, "refs/main")).?.pid.?);
+    lock.release(io);
+    for ([_][]const u8{ "refs/main.lock", "refs/main~pid.lock" }) |name| try testing.expectError(error.FileNotFound, tmp.dir.access(testing.io, name, .{}));
+}
+
+test "a lock whose sync fails as it is closed is given up, with its holder file" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(testing.io, "refs");
+    const h = try seam.Seam.create(testing.allocator, testing.io, .{ .plan = &.{seam.fail(seam.data_sync, 1, seam.io_error)} });
+    defer h.destroy();
+    const io = h.io();
+    var diagnostics: airlock.Diagnostics = .{};
+    var lock = try airlock.lock(io, tmp.dir, "refs/main", .{ .holder = .pid_file, .diagnostics = &diagnostics });
+    defer lock.release(io);
+    try testing.expectError(error.InputOutput, lock.close(io, .{}));
+    for ([_][]const u8{ "refs/main.lock", "refs/main~pid.lock" }) |name| try testing.expectError(error.FileNotFound, tmp.dir.access(testing.io, name, .{}));
+    try testing.expectEqual(@as(?airlock.LeftError, null), diagnostics.left);
+    try testing.expectError(error.Poisoned, lock.close(io, .{}));
+    try testing.expectError(error.Poisoned, lock.commit(io, .{}));
+}
+
+test "a commit of a closed lock reaches what the close reached and its directory's sync" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    inline for (.{ airlock.Level.none, airlock.Level.ordered }) |level| {
+        var lock = try airlock.lock(io, tmp.dir, "HEAD", .{});
+        defer lock.release(io);
+        try lock.file().writePositionalAll(io, "new", 0);
+        _ = try lock.close(io, .{ .level = level });
+        const done = try lock.commit(io, .{ .level = .data });
+        try testing.expectEqual(level == .ordered, done.reached.atLeast(.data));
+    }
+}
+
+test "a lock committed or released without a close is not asked about" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(testing.io, "refs");
+    const h = try seam.Seam.create(testing.allocator, testing.io, .{});
+    defer h.destroy();
+    const io = h.io();
+    for ([_]Ending{ .commit, .release }) |ending| {
+        h.reset();
+        var lock = try airlock.lock(io, tmp.dir, "refs/main", .{});
+        switch (ending) {
+            .commit => _ = try lock.commit(io, .{ .level = .none }),
+            .release => lock.release(io),
+        }
+        try testing.expectEqual(1, h.count(.open_dir));
+        try testing.expectEqual(0, h.count(.open_file));
+        try testing.expectEqual(0, h.count(.stat_id));
+    }
 }
 
 test "a lock canceled as it writes its holder file leaves neither file" {
@@ -247,19 +439,24 @@ test "a suffixed temp is refused a separator, and a name past the longest" {
 /// One thing that happened, said once by the side it happened on.
 const Said = aegis.Signal(void);
 
-/// How a task told to stop ends its lock in the cancel tests below.
+/// How a test ends its lock.
 const Ending = enum { commit, release };
 
 /// Takes a lock, says `ready`, then waits with its cancels blocked until
 /// `go`, so the test's cancel is pending when the lock ends: the lock's
-/// first cancelation point is the holder file's removal. Ends the lock as
-/// `ending` says, then waits up to the test's bound for the cancel.
-fn endLockCanceled(io: Io, dir: Io.Dir, ready: *Said, go: *const Said, ending: Ending) Io.Cancelable!void {
-    var lock = airlock.lock(io, dir, "HEAD", .{ .holder = .pid_file }) catch |err| switch (err) {
+/// first cancelation point is the holder file's removal, or the open of a
+/// closed one's directory. Ends the lock as `ending` says, then waits up to
+/// the test's bound for the cancel.
+fn endLockCanceled(io: Io, dir: Io.Dir, ready: *Said, go: *const Said, ending: Ending, closes: bool) Io.Cancelable!void {
+    var lock = airlock.lock(io, dir, "refs/main", .{ .holder = .pid_file }) catch |err| switch (err) {
         error.Canceled => return error.Canceled,
         else => @panic("the lock is taken"),
     };
     defer lock.release(io);
+    if (closes) _ = lock.close(io, .{ .level = .none }) catch |err| switch (err) {
+        error.Canceled => return error.Canceled,
+        else => @panic("the lock closes"),
+    };
     {
         const protection = io.swapCancelProtection(.blocked);
         defer _ = io.swapCancelProtection(protection);
@@ -277,13 +474,14 @@ fn endLockCanceled(io: Io, dir: Io.Dir, ready: *Said, go: *const Said, ending: E
     try io.sleep(.fromSeconds(5), .awake);
 }
 
-fn cancelEndingLock(ending: Ending) !void {
+fn cancelEndingLock(ending: Ending, closes: bool) !void {
     const io = testing.io;
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "refs");
     var ready: Said = .init();
     var go: Said = .init();
-    var task = io.concurrent(endLockCanceled, .{ io, tmp.dir, &ready, &go, ending }) catch return error.SkipZigTest;
+    var task = io.concurrent(endLockCanceled, .{ io, tmp.dir, &ready, &go, ending, closes }) catch return error.SkipZigTest;
     // The lock is held and the task's cancels blocked before the cancel is
     // asked for: one asked sooner lands in the lock's taking.
     _ = ready.waitUncancelable(io);
@@ -301,14 +499,18 @@ fn cancelEndingLock(ending: Ending) !void {
     defer opener.join();
     try testing.expectError(error.Canceled, task.cancel(io));
     // The lock ended either way: neither it nor its holder file is left.
-    try testing.expectEqual(null, try airlock.lockHolder(io, tmp.dir, "HEAD"));
-    try testing.expectError(error.FileNotFound, tmp.dir.access(io, "HEAD~pid.lock", .{}));
+    try testing.expectEqual(null, try airlock.lockHolder(io, tmp.dir, "refs/main"));
+    try testing.expectError(error.FileNotFound, tmp.dir.access(io, "refs/main~pid.lock", .{}));
 }
 
 test "a cancel pending as a lock commits reaches the task: the holder file's removal does not take it" {
-    try cancelEndingLock(.commit);
+    try cancelEndingLock(.commit, false);
 }
 
 test "a cancel pending as a lock is released reaches the task: the holder file's removal does not take it" {
-    try cancelEndingLock(.release);
+    try cancelEndingLock(.release, false);
+}
+
+test "a cancel pending as a closed lock is committed or released reaches the task, and leaves no lock" {
+    for ([_]Ending{ .commit, .release }) |ending| try cancelEndingLock(ending, true);
 }

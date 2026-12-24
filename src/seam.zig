@@ -53,7 +53,8 @@ pub const Call = enum(u8) {
     unlink,
     /// Windows delete by handle with POSIX semantics.
     dispose,
-    /// A file's identity (`statx`, `fstat`, `fstatat`, `FileIdInformation`).
+    /// A file's identity (`statx`, `fstat`, `fstatat`, `FileIdInformation`),
+    /// a closed lock's asked of its handle, then of its name.
     stat_id,
     /// Windows: the volume's NT device name, hashed.
     volume_name,
