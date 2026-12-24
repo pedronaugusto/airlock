@@ -1880,16 +1880,26 @@ pub fn openFileWindows(io: Io, root: windows.HANDLE, sub_path: []const u8, purpo
 /// and relic's loose objects are read-only): the attribute is cleared, the
 /// file opened, and the attribute put back at once. Access is checked when
 /// a handle is opened, so the handle keeps its write access. A file that
-/// is not read-only was denied for a real reason, and stays denied.
+/// is not read-only was denied for a real reason, and stays denied. Another
+/// sync of the file does the same meanwhile: one that comes between this
+/// one's steps is `error.FileBusy`, to try again.
 fn openReadOnlyForSync(io: Io, root: windows.HANDLE, sub_path: []const u8) OpenFileError!windows.HANDLE {
     const attributes = try openAttributes(io, root, sub_path);
     defer release(io, attributes);
     const info = basicInformation(attributes) orelse return error.AccessDenied;
-    if (!info.FileAttributes.READONLY) return error.AccessDenied;
+    // Clear, though the open was denied: another sync cleared it since, or it
+    // was denied for something else, which a second open tells.
+    if (!info.FileAttributes.READONLY) return openByName(io, root, sub_path, .sync) catch |err| switch (err) {
+        error.AccessDenied => if (changedSince(attributes, info)) error.FileBusy else err,
+        else => err,
+    };
     var writable = info.FileAttributes;
     writable.READONLY = false;
     if (try setAttributes(io, attributes, writable) != .SUCCESS) return error.AccessDenied;
+    const cleared = basicInformation(attributes);
     const opened = openByName(io, root, sub_path, .sync);
+    // Another sync put the attribute back before this one's open.
+    const overtaken = if (opened) |_| false else |err| err == error.AccessDenied and changedSince(attributes, cleared);
     // Putting the attribute back is cleanup: a cancel must not leave the file
     // writable, so it waits for the caller's next cancelation point.
     const restored = restored: {
@@ -1897,6 +1907,7 @@ fn openReadOnlyForSync(io: Io, root: windows.HANDLE, sub_path: []const u8) OpenF
         defer _ = io.swapCancelProtection(protection);
         break :restored setAttributes(io, attributes, info.FileAttributes) catch .CANCELLED;
     };
+    if (overtaken) return error.FileBusy;
     const handle = try opened;
     if (restored != .SUCCESS) {
         release(io, handle);
@@ -1954,6 +1965,15 @@ fn openAttributes(io: Io, root: windows.HANDLE, name: []const u8) OpenFileError!
     };
     if (status != .SUCCESS) return openFailureNt(status);
     return handle;
+}
+
+/// Whether another sync changed the attributes of the file `handle` is open
+/// on since `before`, read with the read-only one clear: it is set now, or
+/// the change time says it was set and cleared again meanwhile.
+fn changedSince(handle: windows.HANDLE, before: ?windows.FILE.BASIC_INFORMATION) bool {
+    const then = before orelse return false;
+    const info = basicInformation(handle) orelse return false;
+    return info.FileAttributes.READONLY or info.ChangeTime != then.ChangeTime;
 }
 
 fn basicInformation(handle: windows.HANDLE) ?windows.FILE.BASIC_INFORMATION {

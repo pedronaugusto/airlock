@@ -720,6 +720,41 @@ test "Windows: a batch syncs a read-only file it keeps, and leaves it read-only"
     try expectReadOnly(s.dir(), "obj");
 }
 
+test "Windows: a sync of a read-only file that another sync of it overtakes is made all the same" {
+    if (!is_windows) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    const io = testing.io;
+    const read_only: Io.File.Permissions = @fromBackingInt(1); // FILE_ATTRIBUTE_READONLY
+    _ = try airlock.writeFile(io, s.dir(), "obj", "x", .{ .create = .{ .mode = .{ .exact = read_only } } });
+    try s.write("clear", "x");
+    {
+        // Denied while the file was read-only, and found with the attribute
+        // clear: the other sync is between its own two steps.
+        const h = try Seam.create(testing.allocator, io, .{ .plan = &.{seam.fail(.open_file, 1, .ACCESS_DENIED)} });
+        defer h.destroy();
+        try testing.expect((try airlock.syncPath(h.io(), s.dir(), "clear", .{})).atLeast(.data));
+    }
+    {
+        // Both at once, over and over: each meets the other at any step.
+        const Task = struct {
+            fn run(dir: Io.Dir) !void {
+                for (0..32) |_| try testing.expect((try airlock.syncPath(testing.io, dir, "obj", .{})).atLeast(.data));
+            }
+        };
+        var other = try io.concurrent(Task.run, .{s.dir()});
+        // the test's verdict is already made; cancelling a task that has ended is the cleanup
+        defer _ = other.cancel(io) catch {};
+        try Task.run(s.dir());
+        try other.await(io);
+        try expectReadOnly(s.dir(), "obj");
+    }
+    // Denied for another reason, it is said at once.
+    const h = try Seam.create(testing.allocator, io, .{ .plan = &.{ seam.fail(.open_file, 1, .ACCESS_DENIED), seam.fail(.open_file, 3, .ACCESS_DENIED) } });
+    defer h.destroy();
+    try testing.expectError(error.AccessDenied, airlock.syncPath(h.io(), s.dir(), "clear", .{}));
+}
+
 test "Windows: a sync waits for a file another process holds, as long as it is told to" {
     if (!is_windows) return error.SkipZigTest;
     var s: harness.Scratch = .init();
