@@ -5,6 +5,7 @@ const testing = std.testing;
 const Io = std.Io;
 const airlock = @import("airlock.zig");
 const harness = @import("testing/harness.zig");
+const Parent = @import("held.zig").Parent;
 const seam = @import("airlock.testing");
 const Seam = seam.Seam;
 const shakedown = @import("shakedown");
@@ -351,6 +352,19 @@ test "remove syncs the directory that held the name, even while the file is open
     try testing.expectEqual(@as(?[]const u8, null), s.read("sub/a", &buffer));
     try testing.expectEqual(@as(u32, 1), h.count(.sync_dir));
     try testing.expectError(error.FileNotFound, airlock.remove(h.io(), s.dir(), "sub/a", .{}));
+}
+
+test "a file at a drive's root is in the root, not in the drive's current directory" {
+    if (!is_windows) return error.SkipZigTest;
+    const io = testing.io;
+    const cwd = Io.Dir.cwd();
+    const root = try airlock.FileId.ofPath(io, cwd, "C:\\", .{});
+    for ([_][]const u8{ "C:\\x", "C:/x", "\\\\?\\C:\\x" }) |path| {
+        var parent = try Parent.open(io, cwd, path);
+        defer parent.close(io);
+        const opened: Io.File = .{ .handle = parent.dir().handle, .flags = .{ .nonblocking = false } };
+        try testing.expect(root.eql(try airlock.FileId.of(io, opened)));
+    }
 }
 
 test "remove leaves a directory, an empty one too, and says so" {

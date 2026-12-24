@@ -611,10 +611,9 @@ fn removeTemp(p: *Staged, io: Io) void {
     // Once a batch closed the parent, the temp is named from the caller's
     // directory.
     var buffer: [Io.Dir.max_path_bytes]u8 = undefined;
-    const parent = p.parentSubPath() orelse "";
     const held_parent = p.parent.get();
     const dir = if (held_parent) |d| d.handle else p.root.get().handle;
-    const name: ?[]const u8 = if (held_parent != null or parent.len == 0) p.tempName() else std.mem.print(&buffer, "{s}/{s}", .{ parent, p.tempName() }) catch null;
+    const name: ?[]const u8 = if (held_parent != null) p.tempName() else std.mem.print(&buffer, "{s}{s}", .{ p.dest[0..p.base_start], p.tempName() }) catch null;
     if (is_windows and p.file != null) {
         // By handle: the name is what a hook sees, and a route deletes by.
         sys.dispose(io, p.tempFile().handle, dir, name orelse p.tempName()) catch |err| p.leave(sys.leftover(err));

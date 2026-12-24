@@ -62,7 +62,8 @@ fn fuzzBase(_: void, c: *Case) !void {
     const b = paths.baseStart(path);
     try testing.expect(b <= path.len);
     try testing.expect(noSeparator(path[b..]));
-    try testing.expect(b == 0 or paths.isSeparator(path[b - 1]));
+    // After a separator, or on Windows after a root without one: `C:x`.
+    try testing.expect(b == 0 or paths.isSeparator(path[b - 1]) or b == paths.rootEnd(path));
     if (b != 0) {
         const parent = paths.parentPath(path, b);
         try testing.expect(inside(path, parent) and parent.ptr == path.ptr);

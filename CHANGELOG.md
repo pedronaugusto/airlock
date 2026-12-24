@@ -16,6 +16,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - `create` makes the temp of a replace with the permissions of the file it replaces, and a temp with exact permissions with those: it is never open to more than the file it will be. On macOS a source its group or everyone may read or write where they may not the copy is copied, not cloned, and `clone = .always` is `error.CloneUnsupported` there.
+- A path to a file at a drive's root on Windows (`C:\config.json`, `\\?\C:\config.json`) is a file in the root. `create`, `writeFile`, `lock`, `copyFile`, `symLink` and `Batch` opened `C:`, the drive's current directory, made the file there, over one of the same name, and returned as if they had made the one named; `rename` and `remove` synced that directory instead of the root. `C:name` is `name` in the drive's current directory.
 - `Pending.copyFrom` on macOS copies into a temp named for its destination (`Temp.suffix`, and so a `Lock`), whatever the length of the name. From 26 bytes on it cloned, under a name `pruneTemps` could not find after a crash, and past 58 bytes it stopped the program.
 - `Batch.commit` at every level, `.none` too, writes what a pending's `writer` still holds before it publishes the file, and a write that fails there publishes nothing.
 - `Batch.commit` at `.ordered` on macOS and Windows orders every file it holds: one added by `addFile` or `addPath`, and one `keep_existing` kept, gets a barrier (a flush on Windows) on its volume as a pending does, and a refused one is reported.

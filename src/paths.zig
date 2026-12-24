@@ -22,20 +22,28 @@ fn separates(comptime rules: Rules, c: u8) bool {
     return c == '/' or (rules == .windows and c == '\\');
 }
 
-/// Where the last component of `path` starts: after its last separator,
-/// or 0.
+/// Where the last component of `path` starts: after its last separator or
+/// its root, or 0. In `C:x` the root is `C:`, with no separator after it.
 pub fn baseStart(path: []const u8) usize {
-    var i = path.len;
-    while (i > 0) : (i -= 1) {
-        if (isSeparator(path[i - 1])) return i;
-    }
-    return 0;
+    return baseStartBy(host, path);
 }
 
-/// The directory part of `path`, given where its base starts (not 0): "/"
-/// for a name at the root.
+fn baseStartBy(comptime rules: Rules, path: []const u8) usize {
+    const root = rootEndBy(rules, path);
+    var i = path.len;
+    while (i > root and !separates(rules, path[i - 1])) i -= 1;
+    return i;
+}
+
+/// The directory part of `path`, given where its base starts (not 0). A
+/// name at the root has the whole root: "/", and on Windows `C:\`, since
+/// `C:` is that drive's current directory.
 pub fn parentPath(path: []const u8, base_start: usize) []const u8 {
-    return if (base_start == 1) path[0..1] else path[0 .. base_start - 1];
+    return parentPathBy(host, path, base_start);
+}
+
+fn parentPathBy(comptime rules: Rules, path: []const u8, base_start: usize) []const u8 {
+    return path[0..@max(rootEndBy(rules, path), base_start - 1)];
 }
 
 /// Where the separator before `end` is in `path`, or 0: the end of the
@@ -49,9 +57,30 @@ pub fn previousSeparator(path: []const u8, end: usize) usize {
 
 /// Where `path`'s root ends, 0 for a relative one: "/", and on Windows a
 /// drive (`C:\`, or `C:` for a path relative to that drive's directory) or a
-/// share too.
+/// share too, under a `\\?\` as without it.
 pub fn rootEnd(path: []const u8) usize {
-    return std.Io.Dir.path.componentIterator(path).root_len;
+    return rootEndBy(host, path);
+}
+
+fn rootEndBy(comptime rules: Rules, path: []const u8) usize {
+    const std_path = std.Io.Dir.path;
+    if (rules == .posix) return std_path.parsePathPosix(path).root.len;
+    const parsed = std_path.parsePathWindows(u8, path);
+    const nt_prefix = "\\??\\"; // `\??\`, how the system itself spells `\\?\`
+    if (parsed.kind != .local_device and !std.mem.startsWith(u8, path, nt_prefix)) return parsed.root.len;
+    // Past the prefix, the names that say which volume: `C:`, `Volume{...}`,
+    // or `UNC`, a server and its share.
+    var end = componentEnd(rules, path, nt_prefix.len);
+    if (std.ascii.eqlIgnoreCase(path[nt_prefix.len..end], "UNC")) {
+        for (0..2) |_| end = componentEnd(rules, path, @min(end + 1, path.len));
+    }
+    return @min(end + 1, path.len);
+}
+
+fn componentEnd(comptime rules: Rules, path: []const u8, start: usize) usize {
+    var end = start;
+    while (end < path.len and !separates(rules, path[end])) end += 1;
+    return end;
 }
 
 /// `path`'s length without its trailing separators.
@@ -242,6 +271,42 @@ fn expectDevice(device: []const u8) !void {
             for (path) |*c| c.* = std.ascii.toLower(c.*);
         }
     }
+}
+
+test "a name's directory is the whole root for a name at it, by either system's rules" {
+    const Case = struct { path: []const u8, parent: []const u8, base: []const u8 };
+    for ([_]Case{
+        .{ .path = "/x", .parent = "/", .base = "x" },
+        .{ .path = "/a/x", .parent = "/a", .base = "x" },
+        .{ .path = "a/C:x", .parent = "a", .base = "C:x" },
+    }) |c| try expectSplit(.posix, c.path, c.parent, c.base);
+    for ([_]Case{
+        .{ .path = "/x", .parent = "/", .base = "x" },
+        .{ .path = "\\x", .parent = "\\", .base = "x" },
+        .{ .path = "a\\x", .parent = "a", .base = "x" },
+        .{ .path = "C:\\x", .parent = "C:\\", .base = "x" },
+        .{ .path = "C:/x", .parent = "C:/", .base = "x" },
+        .{ .path = "C:\\a\\x", .parent = "C:\\a", .base = "x" },
+        // Relative to the drive's own current directory.
+        .{ .path = "C:x", .parent = "C:", .base = "x" },
+        .{ .path = "C:a\\x", .parent = "C:a", .base = "x" },
+        .{ .path = "\\\\server\\share\\x", .parent = "\\\\server\\share\\", .base = "x" },
+        .{ .path = "\\\\?\\C:\\x", .parent = "\\\\?\\C:\\", .base = "x" },
+        .{ .path = "\\\\?\\C:\\a\\x", .parent = "\\\\?\\C:\\a", .base = "x" },
+        .{ .path = "\\??\\C:\\x", .parent = "\\??\\C:\\", .base = "x" },
+        .{ .path = "\\\\?\\UNC\\server\\share\\x", .parent = "\\\\?\\UNC\\server\\share\\", .base = "x" },
+    }) |c| try expectSplit(.windows, c.path, c.parent, c.base);
+    // A root names no file, with a separator at its end or without.
+    for ([_][]const u8{ "C:", "C:\\", "\\\\server\\share", "\\\\?\\C:", "\\\\?\\C:\\", "\\\\?\\", "\\\\?\\UNC", "\\\\?\\UNC\\server" }) |root| {
+        try std.testing.expectEqual(root.len, rootEndBy(.windows, root));
+        try std.testing.expectEqual(root.len, baseStartBy(.windows, root));
+    }
+}
+
+fn expectSplit(comptime rules: Rules, path: []const u8, parent: []const u8, base: []const u8) !void {
+    const start = baseStartBy(rules, path);
+    try std.testing.expectEqualStrings(base, path[start..]);
+    try std.testing.expectEqualStrings(parent, parentPathBy(rules, path, start));
 }
 
 test "a path's components are found from the end" {
