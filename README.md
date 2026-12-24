@@ -13,9 +13,9 @@ what volume a directory is on.
 Requires Zig 0.17. Fetch with `zig fetch --save
 git+https://github.com/pedronaugusto/airlock` and add the `airlock` module to
 your module's imports. It depends on `std` and on
-[aegis](https://github.com/pedronaugusto/aegis), of which it uses the `id`,
-`handle` and `assert` namespaces; the dependency brings it, and nothing is
-wired by hand.
+[aegis](https://github.com/pedronaugusto/aegis), for its typed ids, its owners
+of what airlock opens and its always-on contracts; the dependency brings it,
+and nothing is wired by hand.
 
 ## Stability
 
@@ -295,23 +295,25 @@ batch writeouts, barriers, fallbacks and fences, goes through it.
 
 ## Platforms
 
-Linux, macOS and Windows are tested in CI. The BSDs compile and use plain
-`fsync` for every level; their rows are not verified. On Windows `symLink`
-needs the right to create symbolic links (`error.PermissionDenied` without
-it), and makes a directory link where its target is a directory
-(`SymLinkOptions.target_kind`). On macOS, what APFS does
-with `F_BARRIERFSYNC` on a third-party drive without barrier support is not
-documented; `barrier = false` makes every replace two full flushes. macOS and
-Windows have no block-level crash replay, so their tables rest on the man
-pages and Microsoft's documentation, and on the crash model below.
+Linux, macOS and Windows are tested in CI. The BSDs use plain `fsync` for every
+level, and their rows are not verified: CI runs a part of the suite on
+FreeBSD, nightly, and builds no other BSD. On Windows `symLink` needs the right
+to create symbolic links (`error.PermissionDenied` without it), and makes a
+directory link where its target is a directory (`SymLinkOptions.target_kind`).
+On macOS, what APFS does with `F_BARRIERFSYNC` on a third-party drive without
+barrier support is not documented; `barrier = false` makes every replace two
+full flushes. macOS and Windows have no block-level crash replay, so their
+tables rest on the man pages and Microsoft's documentation, and on the crash
+model below.
 
 ## Built with
 
 - [Zig](https://ziglang.org) 0.17.0 and its standard library; nothing is
   linked into the module.
 - [aegis](https://github.com/pedronaugusto/aegis) supplies the distinct volume
-  and device ids, the typed batch slot index and the always-on contracts; the
-  module uses its `id`, `handle` and `assert` namespaces alone.
+  and device ids, the typed batch slot index, the owners of the files and
+  directories airlock opens, the bounded names, the units of time, the marked
+  input `resolve` takes and the always-on contracts.
 - [bay](https://github.com/pedronaugusto/bay) runs airlock's development.
   [preflight](https://github.com/pedronaugusto/preflight) (the source checks,
   the tests and CI) is a dev dependency, which a project that depends on airlock
@@ -326,14 +328,14 @@ pages and Microsoft's documentation, and on the crash model below.
 `bay test` runs the unit suite and the example. Every raw call is a step
 of a [shakedown](https://github.com/pedronaugusto/shakedown) `FaultIo`, so the
 tests assert the exact calls each level makes on each platform, which fixes
-the barrier counts above. They fault each call with each class of error: a
-refusal, `EIO`, `ENOSPC`, `EINTR`, a cancel and, on Windows, a sharing
-violation and a pending delete. shakedown's `everyFault` runs every one of those
-at every step of a sync, a replace in each publish mode, a rename, one that
-preserves, a remove, a link swap, a `makePath` and a batch with a fence, and checks that the
-destination is old or new and never torn, that no temp is left, that a failed
-sync is never followed by another sync of that file, that what was reported is
-no more than a crash model proves, and that no crash state shows a rename after
+the barrier counts above. They fault each call with the classes of error it can
+meet: a refusal, `EIO`, `ENOSPC`, `EACCES`, `EINTR`, a cancel and, on Windows, a
+sharing violation and a pending delete. shakedown's `everyFault` runs every one
+of those at every step of a sync, a replace in each publish mode, a rename, one
+that preserves, a remove, a link swap, a `makePath`, a copy, a lock's commit and
+a batch with a fence, and checks that the destination is old or new and never
+torn, that no temp is left, that a failed sync is never followed by another sync
+of that file, that what was reported is no more than a crash model proves, and that no crash state shows a rename after
 a fence without those before it. The model replays a run's calls against each
 platform's documented persistence rules and enumerates every state a crash
 could leave; on macOS it runs with the barrier honoured and dropped, and shows
@@ -398,11 +400,14 @@ still there with `Options.gate`: the first call of a kind at a name that ends wi
 a suffix sets one `Io.Event` and waits for another, so the test can run a garbage
 collector, or a second process, while a lock is about to be taken, and let it go.
 
-[CI](.github/workflows/ci.yml) runs the source checks and the Linux Debug suite
-on every push it is asked for, and before a merge the Debug suite on macOS and
-Windows as well. `bay check` compiles the local tests and example; CI cross-compiles for `x86_64-linux-gnu`,
+[CI](.github/workflows/ci.yml) runs the source checks and the Debug suite on
+Linux, macOS and Windows for a pull request and for a change before it lands on
+main. A release also runs the suite in ReleaseSafe on all three and in
+ReleaseFast on Linux, and cross-compiles for `x86_64-linux-gnu`,
 `aarch64-linux-gnu`, `x86_64-linux-musl`, `x86_64-windows-gnu`,
-`aarch64-windows-gnu`, `x86_64-macos` and `aarch64-macos`.
+`aarch64-windows-gnu`, `x86_64-macos` and `aarch64-macos`. A nightly run adds Linux
+and Windows on ARM, musl, RISC-V, FreeBSD, ThreadSanitizer and fuzzing.
+`bay check` compiles the tests and the example on your machine.
 
 ## Licence
 

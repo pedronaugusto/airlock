@@ -1,8 +1,8 @@
 const std = @import("std");
 
 /// What a project that depends on airlock builds: the `airlock` module, pure Zig
-/// over `std` and aegis (its `id`, `handle` and `assert` namespaces), with
-/// nothing to link and no build options, so nothing a consumer has to match.
+/// over `std` and aegis, with nothing to link and no build options, so nothing
+/// a consumer has to match.
 /// The seam in front of its raw calls is a module of its own that only airlock
 /// and `airlock.testing` import, so neither exports it. `airlock.testing` is
 /// made by `testing`, on the shakedown the project's build gives it.
@@ -143,7 +143,8 @@ fn wire(b: *std.Build, module: *std.Build.Module, target: std.Build.ResolvedTarg
 }
 
 /// aegis, from which airlock takes ids for the volume and device numbers, typed
-/// indices for a batch's slots, and the always-on contracts.
+/// indices for a batch's slots, owners for what it opens, units of time and the
+/// always-on contracts.
 fn aegisModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize) *std.Build.Module {
     return b.dependency("aegis", .{ .target = target, .optimize = optimize }).module("aegis");
 }

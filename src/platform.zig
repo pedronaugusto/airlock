@@ -5,7 +5,7 @@
 //! Cost classes: W = writeout without flushing the device cache,
 //! B = barrier, F = device cache flush.
 //!
-//! | Level | Linux | macOS / iOS | Windows | BSDs (not in CI) |
+//! | Level | Linux | macOS / iOS | Windows | BSDs |
 //! |---|---|---|---|---|
 //! | `ordered`, file | `fdatasync` (F) → `.data` | `F_BARRIERFSYNC` (B) → `.ordered` | `NtFlushBuffersFileEx(DATA_SYNC_ONLY)` (F) → `.data` | `fsync` → `.full` (unverified) |
 //! | `ordered`, directory | none | none | none | none |
@@ -49,10 +49,12 @@
 //!
 //! Limits stated rather than tested: macOS and Windows have no block-level
 //! crash replay, so their rows rest on the man pages and Microsoft's
-//! documentation. What APFS does with `F_BARRIERFSYNC` on a third-party
-//! drive without barrier support is not documented; `barrier = false`
-//! closes that window. Raw syncs run inline unless the caller supplies
-//! `options.blocking`, an executor hook for its runtime's sync lane.
+//! documentation. The BSD rows are not checked against a power cut either;
+//! CI runs a part of the suite on FreeBSD, and builds no other BSD. What
+//! APFS does with `F_BARRIERFSYNC` on a third-party drive without barrier
+//! support is not documented; `barrier = false` closes that window. Raw
+//! syncs run inline unless the caller supplies `options.blocking`, an
+//! executor hook for its runtime's sync lane.
 const std = @import("std");
 const builtin = @import("builtin");
 const Io = std.Io;

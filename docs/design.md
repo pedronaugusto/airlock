@@ -41,8 +41,7 @@ rename and the mode set it again.
 
 ## aegis types, contracts and the sites kept raw
 
-airlock imports aegis and uses three of its namespaces: `id`, `handle` and
-`assert`. Each is used where it catches a mistake.
+airlock takes a type from aegis where the type catches a mistake.
 
 - **Volume and device ids** (`sys.VolumeId`, `sys.DeviceId`, aegis `id.Id`).
   A batch tells volumes apart by two 64-bit numbers that mean different
@@ -59,8 +58,18 @@ airlock imports aegis and uses three of its namespaces: `id`, `handle` and
   sort use the add-order index, and a position into the storage cannot be
   passed for one. Adding a slot is the one place an index is made, and a full
   batch is exactly when the index does not name a slot.
-- **Contracts** (`assert.pre` for a caller's misuse, `assert.invariant` for
-  airlock's own state), fail-stop in every build. `file()` and `writer()` only
+- **What airlock opened** (`held.File`, `held.Dir`, aegis `own.File` and
+  `own.Dir`). A file or directory airlock opened has one owner, released once
+  through the caller's `Io`, where a test's seam sees the close. A directory
+  the caller opened is `own.Unowned`, which airlock cannot close.
+- **Time** (`units.Duration` and `units.Instant`, nanoseconds in 96 bits). The
+  retry delays and the prune age are computed in them, saturating, so a
+  deadline of `std.Io.Duration.max` is no deadline and not an overflow; the
+  options and the calls to `Io` stay `std.Io.Duration` and `Timestamp`.
+- **Names and input** (`bounded.Array` for the temp names, held in place; the
+  path `resolve` takes, marked as input until its checks have read it).
+- **Contracts** (`assert.invariant`, for a caller's misuse as for airlock's
+  own state), fail-stop in every build. `file()` and `writer()` only
   on an `open` pending, since after a sync the temp is closed on POSIX and its
   descriptor number may belong to another file; `commit` only until the
   pending ended, where it was `unreachable`, undefined behaviour in
@@ -68,7 +77,7 @@ airlock imports aegis and uses three of its namespaces: `id`, `handle` and
   Every move of a staged file goes through one table (`Staged.State.moves`).
   Each is one comparison next to a system call.
 
-Kept raw, each with one of the five reasons:
+Kept as they are, each with its reason:
 
 - `FileId.volume` and `FileId.file` stay `u64` and `u128`: an OS boundary
   (strand writes these field names and widths into checkpoints), not a pool
@@ -77,49 +86,45 @@ Kept raw, each with one of the five reasons:
   C and OS boundaries, with a test for the major and the minor.
 - The byte counts of the writer (`since`, `offset`, `writeback_bytes`): one
   kind of number, only ever compared with each other. No danger.
-- Windows retry delays and the prune age use `std.Io.Duration` and
-  `Timestamp`, which are already distinct types; aegis `Duration` cannot hold
-  their 96-bit nanoseconds. The arithmetic is capped by constants.
 - Counts (`Made.created`, the `pruneTemps` result, draw and retry counters,
   `Batch.len`): bounded by a path, a directory or a constant. No danger.
 - `Reached` is returned as it is. Zig rejects a dropped result, so ignoring one
   takes an explicit `_ =`. Calls that can refuse are named
   (`commitOrRefuse`), so ignoring them is a design that removes the class.
-- Staged files, pendings and batches are not `own.Owned`. Everything they own
-  is an OS handle whose release is `Io` work (`close`, `unlink`, cancel
-  points, the test seam), and `Owned` cleans up with a static `fn (*T) void`
-  that has no `Io`. `discard(io)` and `reset(io)` stay explicit.
+- Pendings and batches are not `own.Owned`. The handles they hold are
+  (`held.File`, `held.Dir`), but ending one is more than a close: a temp is
+  unlinked, a commit may have published it, and what could not be removed is
+  told in `Diagnostics`. `discard(io)` and `reset(io)` stay explicit.
 - Three `unreachable` in `Batch` over closed local state, each with its reason.
 
 `ci/preflight.json` declares glint's A004 at `gate` for the sources under
 `src`, tests included. Benchmarks, the example and `ci` are not listed in the
 package's `.paths`, so they are outside that declaration. The pinned preflight
 runs glint, which accepts the setting, so A004 and Z026 (every empty catch
-carries a written reason) fail `zig build lint`.
+carries a written reason) fail `bay lint`.
 
 ## Benchmark workloads
 
-`zig build bench` builds and runs the rows in ReleaseFast. The installed
+`bay bench` builds and runs the rows in ReleaseFast. The installed
 `zig-out/bench/airlock-bench` accepts a row prefix and `--dir <parent>` to
 select a disk. It creates and removes only its own random child of that parent.
 Each row gets an empty directory; overwrite rows first create their target.
 `--smoke` returns after parsing: hosted CI compiles every row without taking
-measurements. The manual Windows interface below runs separately from those checks.
+measurements.
 
 Rows cover raw primitives; syncs at each level; new and overwrite publishes
 at 4 KiB and 1 MiB; batches of 1, 10, 100 and 1000 files at 4 and 64 KiB,
 with renames, writing handles and paths; a mapped file's dirty 4 KiB and
 1 MiB at each level; Linux parallelism 1, 4, 16 and 64;
 name operations; append and migration baselines; and inline versus an
-application-supplied Threaded executor. macOS uses p1 and p16; both Linux data syncs and macOS writeouts now honor
-`parallel`.
+application-supplied Threaded executor. macOS and Windows run p1 and p16 alone.
 
 Primitive probes dirty 4 KiB before starting the timer, then time only the
 sync; directory probes similarly create an entry before timing its sync.
 Publish and batch rows include creation, writing, commit and handle cleanup.
 Their latency is per operation/batch, while `per_second` counts files for
 batch rows. Probes take 1000 samples; replace takes 200 at 4 KiB and 50 at
-1 MiB; batches take 20 at N < 100 and 3 otherwise. Small batch samples give
+1 MiB; the `batch/` rows take 20 at N < 100 and 3 otherwise. Small batch samples give
 throughput, not a statistically strong tail estimate. Append comparisons
 write successive 4 KiB records outside the timer and compare full syncs at
 the same reached level.
@@ -191,6 +196,10 @@ refusal records, without fabricated latencies.
   POSIX semantics, read-only ignored), retried under contention with jittered backoff until a deadline (2 s by
   default). NTFS reports "the target is open" as `ACCESS_DENIED`, so a real denial costs the deadline too.
   Renaming by path, as std does, gives a scanner a window.
+- **A directory is held before a name in it changes.** `rename`, `renamePreserve` and `remove` open the directories
+  they will sync first, change the name relative to those handles and sync the same ones, as a commit does: opened
+  by path afterwards, a link on the way pointed elsewhere meanwhile would have another directory synced. So they need
+  the right to read those directories, which the calls that sync nothing do not.
 - **A taken name is one error.** `renamePreserve` rests on each system's own rename that never replaces, and asks
   what is at the new name only where a system answers for something else first (another volume, access, a
   directory without hard links), or takes a name renamed to itself for done (Darwin and Windows).
@@ -216,4 +225,4 @@ own (it is a durable copy's fast path, never unsynced); preserving xattrs, ACLs 
 
 Not yet verified against a primary source: what APFS does with `F_BARRIERFSYNC` on a third-party drive without
 barrier support (`SyncOptions.barrier = false` closes that window at two full syncs per replace), and the BSD
-rows, tier 2 and not in CI.
+rows: CI runs a part of the suite on FreeBSD, which shows the calls are made and not what they keep.
