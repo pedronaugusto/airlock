@@ -11,6 +11,10 @@
 //! `airlock.stat` per entry (`statx`, `fstatat`; on Windows the attributes
 //! and a reparse point's tag, so its kind is the file's, not the listing's).
 //!
+//! A batch answers for a directory another volume is mounted on, and for a
+//! firmlink, with what the mount or the link hides: each of those is read by
+//! name.
+//!
 //! Both arms give the same answer, the stat `airlock.stat` gives the name
 //! without following a link, except that a directory's size is zero on
 //! either: a batch reports none, a data length being a file's attribute.
@@ -120,7 +124,7 @@ pub fn next(s: *Scan, io: Io) Error!?Entry {
             b.count -= 1;
             if (isDots(parsed.name)) continue;
             if (parsed.stat) |stat| return .{ .name = parsed.name, .stat = stat };
-            // The volume answered this entry short: its stat, the ordinary way.
+            // The volume's answer is not the name's: its stat, the ordinary way.
             const stat = statOf(io, s.dir.get(), parsed.name) catch |err| switch (err) {
                 error.FileNotFound => continue,
                 else => |e| return e,
@@ -163,7 +167,8 @@ const Parsed = struct {
     /// The bytes this entry takes, which is how the next one is reached.
     length: usize,
     name: []const u8,
-    /// Null when the volume did not answer every attribute asked, so the
+    /// Null when the volume did not answer every attribute asked, or
+    /// answered for a directory other than the one the name leads to, so the
     /// caller stats the name instead of filling a field from nothing.
     stat: ?sys.Full,
 };
@@ -200,7 +205,7 @@ fn parseEntry(bytes: []const u8) ?Parsed {
     var f: Fields = .{ .group = bytes[0..length], .at = 4 };
     const returned_common = f.take(u32) orelse return null;
     _ = f.take(u32) orelse return null; // volume
-    _ = f.take(u32) orelse return null; // directory
+    const returned_dir = f.take(u32) orelse return null;
     const returned_file = f.take(u32) orelse return null;
     _ = f.take(u32) orelse return null; // fork
 
@@ -235,6 +240,8 @@ fn parseEntry(bytes: []const u8) ?Parsed {
         .reparse_tag = 0,
     };
     var access: u32 = 0;
+    var flags: u32 = 0;
+    var mount: u32 = 0;
     if (has(returned_common, attr.cmn_devid)) stat.device = f.take(u32) orelse return null;
     if (has(returned_common, attr.cmn_objtype)) stat.kind = vnodeKind(f.take(u32) orelse return null);
     if (has(returned_common, attr.cmn_crtime)) stat.birth = f.time() orelse return null;
@@ -243,15 +250,22 @@ fn parseEntry(bytes: []const u8) ?Parsed {
     if (has(returned_common, attr.cmn_ownerid)) stat.uid = f.take(u32) orelse return null;
     if (has(returned_common, attr.cmn_grpid)) stat.gid = f.take(u32) orelse return null;
     if (has(returned_common, attr.cmn_accessmask)) access = f.take(u32) orelse return null;
+    if (has(returned_common, attr.cmn_flags)) flags = f.take(u32) orelse return null;
     if (has(returned_common, attr.cmn_fileid)) stat.inode = f.take(u64) orelse return null;
+    if (has(returned_dir, attr.dir_mountstatus)) mount = f.take(u32) orelse return null;
     if (has(returned_file, attr.file_datalength)) stat.size = f.take(u64) orelse return null;
 
-    // Everything asked is required but the creation time, which not every
-    // volume keeps, and a directory's data length, which no directory has.
-    const required = attr.common & ~(attr.cmn_returned_attrs | attr.cmn_crtime);
-    const short = returned_common & required != required or
-        (stat.kind != .directory and !has(returned_file, attr.file_datalength));
-    if (short) return .{ .length = length, .name = name, .stat = null };
+    // Everything asked is required but the creation time and the flags, which
+    // not every volume keeps, and what only a file or a directory has.
+    const required = attr.common & ~(attr.cmn_returned_attrs | attr.cmn_crtime | attr.cmn_flags);
+    const short = returned_common & required != required or if (stat.kind == .directory)
+        !has(returned_dir, attr.dir_mountstatus)
+    else
+        !has(returned_file, attr.file_datalength);
+    // The volume read knows the directory under a mount, and a firmlink
+    // itself: the name leads to neither.
+    const elsewhere = has(mount, attr.mounted) or has(flags, attr.firmlink);
+    if (short or elsewhere) return .{ .length = length, .name = name, .stat = null };
     stat.mode = sys.modeOfKind(stat.kind) | (access & 0o7777);
     stat.permissions = sys.permissionsOfMode(stat.mode);
     if (stat.kind == .directory) stat.size = 0;
@@ -340,6 +354,28 @@ test "a scan gives every entry with the stat airlock.stat gives it" {
     try testing.expectEqual(n, try expectScanMatchesStat(io, tmp.dir, &plain));
     try testing.expectEqual(filled, n);
     try testing.expectEqual(batch_supported, scan.isBatched());
+}
+
+test "a scan gives a mount point and a firmlink the stat of the directory each leads to" {
+    if (!batch_supported) return error.SkipZigTest;
+    const io = testing.io;
+    // Every Mac has both in its root: devfs on /dev, and /Users of the data
+    // volume.
+    const root = try Io.Dir.cwd().openDir(io, "/", .{ .iterate = true });
+    defer root.close(io);
+    var buffer: [64 * 1024]u8 align(@alignOf(usize)) = undefined;
+    var scan = init(root, &buffer);
+    var found: u32 = 0;
+    while (try scan.next(io)) |entry| {
+        if (!std.mem.eql(u8, entry.name, "dev") and !std.mem.eql(u8, entry.name, "Users")) continue;
+        const want = try sys.statPath(io, root.handle, entry.name, false);
+        try testing.expectEqual(want.kind, entry.stat.kind);
+        try testing.expectEqual(want.device, entry.stat.device);
+        try testing.expectEqual(want.inode, entry.stat.inode);
+        found += 1;
+    }
+    try testing.expectEqual(@as(u32, 2), found);
+    try testing.expect(scan.isBatched());
 }
 
 test "a volume without the batch call is read the ordinary way, from the start" {

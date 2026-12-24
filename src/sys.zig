@@ -1207,12 +1207,19 @@ pub const batch_attr = struct {
     pub const cmn_ownerid: u32 = 0x0000_8000;
     pub const cmn_grpid: u32 = 0x0001_0000;
     pub const cmn_accessmask: u32 = 0x0002_0000;
+    pub const cmn_flags: u32 = 0x0004_0000;
     pub const cmn_fileid: u32 = 0x0200_0000;
     pub const cmn_returned_attrs: u32 = 0x8000_0000;
+    pub const dir_mountstatus: u32 = 0x0000_0004;
     pub const file_datalength: u32 = 0x0000_0200;
 
+    /// In `dir_mountstatus`: another volume is mounted on the directory.
+    pub const mounted: u32 = 0x0000_0001; // DIR_MNTSTATUS_MNTPOINT
+    /// In `cmn_flags`: the name leads to a directory of another volume.
+    pub const firmlink: u32 = 0x0080_0000; // SF_FIRMLINK
+
     pub const common = cmn_returned_attrs | cmn_name | cmn_devid | cmn_objtype | cmn_crtime |
-        cmn_modtime | cmn_chgtime | cmn_ownerid | cmn_grpid | cmn_accessmask | cmn_fileid;
+        cmn_modtime | cmn_chgtime | cmn_ownerid | cmn_grpid | cmn_accessmask | cmn_flags | cmn_fileid;
 
     /// The kernel's `struct attrlist`: two shorts and five bitmaps.
     const List = extern struct {
@@ -1234,7 +1241,7 @@ pub const batch_attr = struct {
         .reserved = 0,
         .commonattr = common,
         .volattr = 0,
-        .dirattr = 0,
+        .dirattr = dir_mountstatus,
         .fileattr = file_datalength,
         .forkattr = 0,
     };
