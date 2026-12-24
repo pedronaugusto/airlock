@@ -125,7 +125,9 @@ are unknown. A rename that fails and leaves the temp intact can be retried
 without a second sync, and the temp keeps what that first sync reached. A directory sync
 that fails after the rename is `error.PublishedNotDurable`, with the cause
 kept; `rename`, `renamePreserve` and `remove` say the same for a failure after
-the name changed, with the cause in `Diagnostics`. On Windows the rename is made through the
+the name changed, with the cause in `Diagnostics`. They open the directories
+they sync before that, so one that cannot be opened fails the call with nothing
+changed. On Windows the rename is made through the
 temp's own handle with POSIX semantics, retried with jittered backoff while a
 scanner holds the target, and a delete removes the name even while another
 process has the file open.

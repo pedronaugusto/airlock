@@ -72,3 +72,36 @@ pub const Parent = union(enum) {
         };
     }
 };
+
+/// A name and the directory that holds it, opened before a call changes the
+/// name and synced after it: one directory for both, whatever a link in the
+/// path leads to by then. Its parent binds where it is first used, so it
+/// stays in place from then until `close`.
+pub const Entry = struct {
+    /// The directory to sync.
+    parent: Parent,
+    /// Where a path is relative to that is no name in `parent`: a root alone,
+    /// or on Windows a last part that is a path of its own (`a\C:x`).
+    whole: ?aegis.own.Unowned(Io.Dir),
+    /// The name in `dir()`, with the separators the caller put at its end:
+    /// the system asks for a directory where there are any.
+    name: []const u8,
+
+    pub fn open(io: Io, root: Io.Dir, sub_path: []const u8) sys.OpenDirError!Entry {
+        const parent: Parent = try .open(io, root, sub_path);
+        const end = @max(paths.trimmedEnd(sub_path), paths.rootEnd(sub_path));
+        const start = paths.baseStart(sub_path[0..end]);
+        const base = sub_path[start..end];
+        if (base.len == 0 or paths.rootEnd(base) != 0) return .{ .parent = parent, .whole = .of(root), .name = sub_path };
+        return .{ .parent = parent, .whole = null, .name = sub_path[start..] };
+    }
+
+    /// The directory `name` is relative to.
+    pub fn dir(e: *Entry) Io.Dir {
+        return if (e.whole) |root| root.get() else e.parent.dir();
+    }
+
+    pub fn close(e: *Entry, io: Io) void {
+        e.parent.close(io);
+    }
+};

@@ -12,7 +12,9 @@ const aegis = @import("aegis");
 const assert = aegis.assert;
 const Staged = @import("Staged.zig");
 const paths = @import("paths.zig");
-const Parent = @import("held.zig").Parent;
+const held = @import("held.zig");
+const Parent = held.Parent;
+const Entry = held.Entry;
 const Level = level_mod.Level;
 const Reached = level_mod.Reached;
 const SyncOptions = level_mod.SyncOptions;
@@ -50,15 +52,32 @@ pub const RenameError = Io.Dir.RenameError || error{
 /// replacing `new` if it exists, then syncs the directory that holds `new`
 /// and, when it is a different one, the directory that held `old`: on a
 /// filesystem that does not journal both entries together a crash must not
-/// leave both names or neither. Any error after the rename is
+/// leave both names or neither. Both directories are opened before the rename
+/// and held, so the ones synced are the ones it changed, and one that cannot be
+/// opened (a directory this process may write to and not read) fails the call
+/// with nothing renamed. Any error after the rename is
 /// `error.PublishedNotDurable`, so a caller can tell "not renamed" from
 /// "renamed, not yet durable". A directory sync the filesystem refuses
 /// leaves the rename `.ordered`. The level is `.data` or `.full`: a rename
 /// that syncs nothing is `renameUnsynced`, which has no sync to fail.
 pub fn rename(io: Io, old_dir: Io.Dir, old: []const u8, new_dir: Io.Dir, new: []const u8, options: RenameOptions) RenameError!Reached {
     assert.invariant(@backingInt(options.sync.level) >= @backingInt(Level.data), "airlock.rename: a rename that syncs nothing is renameUnsynced");
-    try renameUnsynced(io, old_dir, old, new_dir, new, options.busy_deadline);
-    return syncRenamed(io, old_dir, old, new_dir, new, options) catch |err| return notDurable(options.diagnostics, err);
+    var to = Entry.open(io, new_dir, new) catch |err| return notRenamed(err);
+    defer to.close(io);
+    var from = Entry.open(io, old_dir, old) catch |err| return notRenamed(err);
+    defer from.close(io);
+    try renameUnsynced(io, from.dir(), from.name, to.dir(), to.name, options.busy_deadline);
+    return syncRenamed(io, &from, &to, options) catch |err| return notDurable(options.diagnostics, err);
+}
+
+/// A rename not made, for a directory that could not be opened, in the
+/// rename's own errors.
+fn notRenamed(err: sys.OpenDirError) Io.Dir.RenameError {
+    return switch (err) {
+        error.ProcessFdQuotaExceeded, error.SystemFdQuotaExceeded => error.SystemResources,
+        error.InputOutput => error.HardwareFailure,
+        else => |e| e,
+    };
 }
 
 /// The rename `rename` makes, with no sync after it: `old` (relative to
@@ -102,8 +121,12 @@ pub const RenamePreserveError = RenamePreserveUnsyncedError || error{
 /// has none, it is `error.OperationUnsupported`, and nothing changed.
 pub fn renamePreserve(io: Io, old_dir: Io.Dir, old: []const u8, new_dir: Io.Dir, new: []const u8, options: RenameOptions) RenamePreserveError!Reached {
     assert.invariant(@backingInt(options.sync.level) >= @backingInt(Level.data), "airlock.renamePreserve: a rename that syncs nothing is renamePreserveUnsynced");
-    try renameNew(io, old_dir, old, new_dir, new, options.busy_deadline, options.diagnostics);
-    return syncRenamed(io, old_dir, old, new_dir, new, options) catch |err| return notDurable(options.diagnostics, err);
+    var to = Entry.open(io, new_dir, new) catch |err| return unlessTaken(io, notRenamed(err), old_dir, old, new_dir, new);
+    defer to.close(io);
+    var from = Entry.open(io, old_dir, old) catch |err| return unlessTaken(io, notRenamed(err), old_dir, old, new_dir, new);
+    defer from.close(io);
+    try renameNew(io, from.dir(), from.name, to.dir(), to.name, options.busy_deadline, options.diagnostics);
+    return syncRenamed(io, &from, &to, options) catch |err| return notDurable(options.diagnostics, err);
 }
 
 /// The rename `renamePreserve` makes, with no sync after it: `old` (relative
@@ -121,8 +144,14 @@ fn renameNew(io: Io, old_dir: Io.Dir, old: []const u8, new_dir: Io.Dir, new: []c
     if (is_darwin or is_windows) {
         if (try isSameFile(io, old_dir, old, new_dir, new)) return error.PathAlreadyExists;
     }
-    const how = claim(io, old_dir, old, new_dir, new, busy) catch |err| return switch (err) {
-        // What a system may answer before it looks at `new`.
+    const how = claim(io, old_dir, old, new_dir, new, busy) catch |err| return unlessTaken(io, err, old_dir, old, new_dir, new);
+    if (how == .linked) try dropLinked(io, old_dir, old, new_dir, new, diagnostics);
+}
+
+/// `err`, or `error.PathAlreadyExists` where it is one a system may answer
+/// before it looks at `new`, and something is there.
+fn unlessTaken(io: Io, err: Io.Dir.RenamePreserveError, old_dir: Io.Dir, old: []const u8, new_dir: Io.Dir, new: []const u8) Io.Dir.RenamePreserveError {
+    return switch (err) {
         error.AccessDenied,
         error.PermissionDenied,
         error.FileBusy,
@@ -132,10 +161,9 @@ fn renameNew(io: Io, old_dir: Io.Dir, old: []const u8, new_dir: Io.Dir, new: []c
         error.CrossDevice,
         error.ReadOnlyFileSystem,
         error.OperationUnsupported,
-        => if (try isTaken(io, old_dir, old, new_dir, new)) error.PathAlreadyExists else err,
+        => if (isTaken(io, old_dir, old, new_dir, new) catch |canceled| return canceled) error.PathAlreadyExists else err,
         else => err,
     };
-    if (how == .linked) try dropLinked(io, old_dir, old, new_dir, new, diagnostics);
 }
 
 /// How the file came to be under its new name: moved, or linked there with
@@ -223,14 +251,12 @@ fn sameId(a: ?sys.Id, b: ?sys.Id) bool {
     return x.volume == y.volume and x.file == y.file;
 }
 
-fn syncRenamed(io: Io, old_dir: Io.Dir, old: []const u8, new_dir: Io.Dir, new: []const u8, options: RenameOptions) SyncAfterError!Reached {
-    var new_parent = try Parent.open(io, new_dir, new);
-    defer new_parent.close(io);
-    var old_parent = try Parent.open(io, old_dir, old);
-    defer old_parent.close(io);
-    var reached = try syncOne(io, options.sync.blocking, new_parent.dir(), options.busy_deadline);
-    if (!try sameDirectory(io, new_parent.dir(), old_parent.dir())) {
-        reached = Reached.min(reached, try syncOne(io, options.sync.blocking, old_parent.dir(), options.busy_deadline));
+/// Syncs the directory that holds the new name, then the one that held the
+/// old, once where they are one.
+fn syncRenamed(io: Io, from: *Entry, to: *Entry, options: RenameOptions) SyncAfterError!Reached {
+    var reached = try syncOne(io, options.sync.blocking, to.parent.dir(), options.busy_deadline);
+    if (!try sameDirectory(io, to.parent.dir(), from.parent.dir())) {
+        reached = Reached.min(reached, try syncOne(io, options.sync.blocking, from.parent.dir(), options.busy_deadline));
     }
     return reached;
 }
@@ -301,18 +327,29 @@ pub const RemoveError = sys.UnlinkError || error{
 /// Removes a file, or a link itself, and syncs the directory that held it;
 /// a directory is an error and stays, an empty one too. On Windows the
 /// delete has POSIX semantics: the name goes at once, even while another
-/// process holds the file open. Any error after the removal is
-/// `error.PublishedNotDurable`.
+/// process holds the file open. The directory to sync is opened before the
+/// removal and held, so one that cannot be opened fails the call with nothing
+/// removed. Any error after the removal is `error.PublishedNotDurable`. Below
+/// `.data` nothing is synced, and only the name is asked for.
 pub fn remove(io: Io, dir: Io.Dir, sub_path: []const u8, options: RenameOptions) RemoveError!Reached {
-    try sys.unlink(io, dir.handle, sub_path);
-    if (@backingInt(options.sync.level) < @backingInt(Level.data)) return .none;
-    return syncParentOf(io, dir, sub_path, options) catch |err| return notDurable(options.diagnostics, err);
+    if (@backingInt(options.sync.level) < @backingInt(Level.data)) {
+        try sys.unlink(io, dir.handle, sub_path);
+        return .none;
+    }
+    var entry = Entry.open(io, dir, sub_path) catch |err| return notRemoved(err);
+    defer entry.close(io);
+    try sys.unlink(io, entry.dir().handle, entry.name);
+    return syncOne(io, options.sync.blocking, entry.parent.dir(), options.busy_deadline) catch |err| return notDurable(options.diagnostics, err);
 }
 
-fn syncParentOf(io: Io, dir: Io.Dir, sub_path: []const u8, options: RenameOptions) SyncAfterError!Reached {
-    var parent = try Parent.open(io, dir, sub_path);
-    defer parent.close(io);
-    return syncOne(io, options.sync.blocking, parent.dir(), options.busy_deadline);
+/// A removal not made, for a directory that could not be opened, in the
+/// removal's own errors.
+fn notRemoved(err: sys.OpenDirError) sys.UnlinkError {
+    return switch (err) {
+        error.ProcessFdQuotaExceeded, error.SystemFdQuotaExceeded => error.SystemResources,
+        error.InputOutput, error.NoDevice => error.FileSystem,
+        else => |e| e,
+    };
 }
 
 // ---------------------------------------------------------------------
