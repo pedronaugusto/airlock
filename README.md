@@ -180,9 +180,9 @@ extension and spaces before it.
 
 `copyFile` copies a file durably: into a temp next to the destination, as a
 copy-on-write clone where the filesystem makes one (Linux `FICLONE`, Darwin
-`fclonefileat`), else through std's file writer, which copies in the kernel
-where it can; then committed, so nothing is under the name until the whole copy
-is. `Copied.by` says which it was, and `clone = .always` refuses a filesystem
+`fclonefileat`), else through std's file writer, which on Linux copies in the
+kernel where it can; then committed, so nothing is under the name until the whole
+copy is. `Copied.by` says which it was, and `clone = .always` refuses a filesystem
 that cannot clone with nothing published. A copy given narrower permissions than
 its source is not cloned on macOS, where the clone would have the source's for a
 moment. Copies made durable together are each

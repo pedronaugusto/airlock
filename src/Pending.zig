@@ -173,8 +173,8 @@ pub const Clone = enum {
 };
 
 /// How a copy came to be: a clone shares the source's blocks until either
-/// is written; a copy went through std's file writer, which copies in the
-/// kernel where Linux can (`copy_file_range`).
+/// is written; a copy went through std's file writer, which on Linux copies in
+/// the kernel where it can (`copy_file_range`).
 pub const By = enum { clone, copy };
 
 /// How `copyFrom` fills a pending.
