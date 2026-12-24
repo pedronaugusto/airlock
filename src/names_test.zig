@@ -647,6 +647,28 @@ test "Windows a rename waits for a directory that denies its sync once" {
     try testing.expectEqual(@as(u64, 1), h.fio.count(.sleep));
 }
 
+test "Windows a rename waits for the file it renames while another process holds it" {
+    if (!is_windows) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    try s.write("from", "x");
+    const at: seam.Plan.At = .{ .nth = .{ .call = .open_file, .n = 1, .path = .{ .exact = "from" } } };
+    const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{.{ .at = at, .fault = .{ .code = .SHARING_VIOLATION } }} });
+    defer h.destroy();
+    const io = h.io();
+    try testing.expect((try airlock.rename(io, s.dir(), "from", s.dir(), "to", .{})).atLeast(.data));
+    const waits = h.fio.count(.sleep);
+    try testing.expect(waits != 0);
+
+    // Held past the deadline; and where the new name is taken, whoever holds
+    // the old one, that is said without a wait.
+    try s.write("from", "y");
+    h.setPlan(&.{.{ .at = at, .fault = .{ .code = .SHARING_VIOLATION }, .times = 0 }});
+    try testing.expectError(error.FileBusy, airlock.renameUnsynced(io, s.dir(), "from", s.dir(), "to", .zero));
+    try testing.expectError(error.PathAlreadyExists, airlock.renamePreserve(io, s.dir(), "from", s.dir(), "to", .{}));
+    try testing.expectEqual(waits, h.fio.count(.sleep));
+}
+
 /// Answers `times` opens of the directory at `name` with `code`, every one for 0.
 fn openOf(name: []const u8, code: seam.Code, times: u32) seam.Plan.Entry {
     return .{ .at = .{ .nth = .{ .call = .open_dir, .n = 1, .path = .{ .exact = name } } }, .fault = .{ .code = code }, .times = times };

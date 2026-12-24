@@ -244,28 +244,39 @@ fn notDurable(diagnostics: ?*Diagnostics, cause: SyncAfterError) error{Published
 const Renamed = enum { renamed, taken };
 
 /// Renames by a handle on `old`, retried while another process holds either
-/// name. `taken`: what is at `new` stays, whatever it is without `replace`,
-/// a directory with it.
+/// name: the open of `old` as well as the rename, in one `busy`. `taken`:
+/// what is at `new` stays, whatever it is without `replace`, a directory with
+/// it.
 fn renameWindows(io: Io, old_dir: Io.Dir, old: []const u8, new_dir: Io.Dir, new: []const u8, busy: Io.Duration, replace: bool) Io.Dir.RenameError!Renamed {
-    const handle = sys.openFileWindows(io, old_dir.handle, old, .rename) catch |err| return switch (err) {
-        error.FileNotFound => error.FileNotFound,
-        error.AccessDenied => error.AccessDenied,
-        error.PermissionDenied => error.PermissionDenied,
-        error.FileBusy => error.FileBusy,
-        error.IsDir => error.IsDir,
-        error.NotDir => error.NotDir,
-        error.NameTooLong => error.NameTooLong,
-        error.BadPathName => error.BadPathName,
-        error.NetworkNotFound => error.NetworkNotFound,
-        error.NoDevice => error.NoDevice,
-        error.ReadOnlyFileSystem => error.ReadOnlyFileSystem,
-        error.SystemResources => error.SystemResources,
-        error.AntivirusInterference => error.AntivirusInterference,
-        error.Canceled => error.Canceled,
-        else => error.Unexpected,
+    var backoff: platform.Backoff = .start(io, busy);
+    const handle = while (true) {
+        break sys.openFileWindows(io, old_dir.handle, old, .rename) catch |err| switch (err) {
+            // Held without sharing the right to rename it.
+            error.FileBusy => {
+                // For what is there: no wait ends that.
+                if (!replace and try isTaken(io, old_dir, old, new_dir, new)) return .taken;
+                if (try backoff.wait(io)) continue;
+                return error.FileBusy;
+            },
+            else => |e| return switch (e) {
+                error.FileNotFound => error.FileNotFound,
+                error.AccessDenied => error.AccessDenied,
+                error.PermissionDenied => error.PermissionDenied,
+                error.IsDir => error.IsDir,
+                error.NotDir => error.NotDir,
+                error.NameTooLong => error.NameTooLong,
+                error.BadPathName => error.BadPathName,
+                error.NetworkNotFound => error.NetworkNotFound,
+                error.NoDevice => error.NoDevice,
+                error.ReadOnlyFileSystem => error.ReadOnlyFileSystem,
+                error.SystemResources => error.SystemResources,
+                error.AntivirusInterference => error.AntivirusInterference,
+                error.Canceled => error.Canceled,
+                else => error.Unexpected,
+            },
+        };
     };
     defer sys.release(io, handle);
-    var backoff: platform.Backoff = .start(io, busy);
     while (true) {
         const outcome = try sys.renameByHandle(io, handle, old_dir.handle, old, new_dir.handle, new, replace);
         switch (outcome) {
