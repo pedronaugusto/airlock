@@ -369,6 +369,21 @@ test "a file at a drive's root is in the root, not in the drive's current direct
     }
 }
 
+test "a drive's name after a directory is no name in it on Windows, and nothing is made" {
+    if (!is_windows) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    const io = testing.io;
+    try s.dir().createDirPath(io, "sub");
+    try testing.expectError(error.BadPathName, airlock.writeFile(io, s.dir(), "sub\\C:x", "1", .{}));
+    try testing.expectError(error.BadPathName, airlock.lock(io, s.dir(), "sub/C:x", .{}));
+    try testing.expectError(error.BadPathName, airlock.symLink(io, s.dir(), "target", "sub/C:x", .{}));
+    var sub = try s.dir().openDir(io, "sub", .{ .iterate = true });
+    defer sub.close(io);
+    var it = sub.iterate();
+    try testing.expectEqual(null, try it.next(io));
+}
+
 test "remove leaves a directory, an empty one too, and says so" {
     if (!is_tested_os) return error.SkipZigTest;
     var s: harness.Scratch = .init();

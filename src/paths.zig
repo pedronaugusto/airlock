@@ -46,6 +46,19 @@ fn parentPathBy(comptime rules: Rules, path: []const u8, base_start: usize) []co
     return path[0..@max(rootEndBy(rules, path), base_start - 1)];
 }
 
+/// Whether `base`, a path's last part, can be the name of something airlock
+/// puts in the directory before it: not empty, `.` or `..`, nor on Windows
+/// one the system takes for a path of its own (`a\C:x`, whose `C:x` alone is
+/// in that drive's current directory).
+pub fn isName(base: []const u8) bool {
+    return isNameBy(host, base);
+}
+
+fn isNameBy(comptime rules: Rules, base: []const u8) bool {
+    if (base.len == 0 or std.mem.eql(u8, base, ".") or std.mem.eql(u8, base, "..")) return false;
+    return rootEndBy(rules, base) == 0;
+}
+
 /// Where the separator before `end` is in `path`, or 0: the end of the
 /// component before the one that ends at `end`.
 pub fn previousSeparator(path: []const u8, end: usize) usize {
@@ -307,6 +320,22 @@ fn expectSplit(comptime rules: Rules, path: []const u8, parent: []const u8, base
     const start = baseStartBy(rules, path);
     try std.testing.expectEqualStrings(base, path[start..]);
     try std.testing.expectEqualStrings(parent, parentPathBy(rules, path, start));
+}
+
+test "a name after a directory is no path of its own, by either system's rules" {
+    const T = std.testing;
+    for ([_][]const u8{ "", ".", ".." }) |base| {
+        try T.expect(!isNameBy(.posix, base));
+        try T.expect(!isNameBy(.windows, base));
+    }
+    for ([_][]const u8{ "x", "x.lock", "...", "config:x" }) |base| {
+        try T.expect(isNameBy(.posix, base));
+        try T.expect(isNameBy(.windows, base));
+    }
+    for ([_][]const u8{ "C:", "C:x" }) |base| {
+        try T.expect(isNameBy(.posix, base));
+        try T.expect(!isNameBy(.windows, base));
+    }
 }
 
 test "a path's components are found from the end" {

@@ -171,7 +171,7 @@ const max_draws = 4;
 pub fn create(io: Io, dir: Io.Dir, dest_sub_path: []const u8, options: CreateOptions) CreateError!Staged {
     const base_start = paths.baseStart(dest_sub_path);
     const base = dest_sub_path[base_start..];
-    if (base.len == 0 or std.mem.eql(u8, base, ".") or std.mem.eql(u8, base, "..")) return error.BadPathName;
+    if (!paths.isName(base)) return error.BadPathName;
     var p: Staged = .{
         .file = null,
         .parent = try .open(io, dir, dest_sub_path),

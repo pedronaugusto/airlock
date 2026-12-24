@@ -714,7 +714,7 @@ fn LinkError(comptime fallback: Fallback) type {
 fn linkAs(comptime fallback: Fallback, io: Io, dir: Io.Dir, target: []const u8, sub_path: []const u8, options: SymLinkOptions) LinkError(fallback)!Reached {
     const base_start = paths.baseStart(sub_path);
     const base = sub_path[base_start..];
-    if (base.len == 0 or std.mem.eql(u8, base, ".") or std.mem.eql(u8, base, "..")) return error.BadPathName;
+    if (!paths.isName(base)) return error.BadPathName;
     if (options.temp_prefix.len > Staged.max_prefix or paths.baseStart(options.temp_prefix) != 0) return error.BadPathName;
     var parent = try Parent.open(io, dir, sub_path);
     defer parent.close(io);
