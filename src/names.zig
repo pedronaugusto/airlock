@@ -683,9 +683,7 @@ fn linkAs(comptime fallback: Fallback, io: Io, dir: Io.Dir, target: []const u8, 
             else => |e| {
                 // On Windows std makes the name a file or a directory, then
                 // that a link: one refused in between is still there.
-                if (is_windows) sys.unlinkUnmadeLinkWindows(io, parent.dir().handle, candidate.constItems()) catch |left| {
-                    if (left != error.FileNotFound) noteLeft(options.diagnostics, left);
-                };
+                if (is_windows) sys.unlinkUnmadeLinkWindows(io, parent.dir().handle, candidate.constItems()) catch |left| noteLeft(options.diagnostics, left);
                 return e;
             },
         };

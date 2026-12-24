@@ -46,6 +46,19 @@ test "a released lock leaves the file as it was" {
     try testing.expect(contents(io, tmp.dir, "config.lock", &buffer) == null);
 }
 
+test "a lock with no holder file to remove leaves nothing to tell" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var diagnostics: airlock.Diagnostics = .{};
+    var released = try airlock.lock(io, tmp.dir, "config", .{ .diagnostics = &diagnostics });
+    released.release(io);
+    var committed = try airlock.lock(io, tmp.dir, "config", .{ .diagnostics = &diagnostics });
+    defer committed.release(io);
+    _ = try committed.commit(io, .{ .level = .none });
+    try testing.expectEqual(@as(?airlock.LeftError, null), diagnostics.left);
+}
+
 test "a held lock is LockHeld, at once or after waiting, and taken once released" {
     const io = testing.io;
     var tmp = testing.tmpDir(.{});

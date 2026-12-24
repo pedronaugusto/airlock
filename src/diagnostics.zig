@@ -32,8 +32,10 @@ pub const Diagnostics = struct {
 pub const LeftError = sys.LeftoverError;
 
 /// Records in `diagnostics`, where the caller gave one, that a name airlock
-/// made is still there and why: the first such failure is kept.
+/// made is still there and why: the first such failure is kept. A name that
+/// was not there to remove (a lock with no holder file) was not left.
 pub fn noteLeft(diagnostics: ?*Diagnostics, err: LeftError) void {
+    if (err == error.FileNotFound) return;
     const d = diagnostics orelse return;
     if (d.left == null) d.left = err;
 }
