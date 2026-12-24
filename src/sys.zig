@@ -1928,7 +1928,7 @@ fn clearReadOnly(io: Io, root: windows.HANDLE, name: []const u8) Io.Cancelable!?
 fn restoreAttributes(io: Io, root: windows.HANDLE, name: []const u8, had: windows.FILE.ATTRIBUTE) void {
     const protection = io.swapCancelProtection(.blocked);
     defer _ = io.swapCancelProtection(protection);
-    // The rename that failed is what the caller is told; a name that is gone
+    // The rename or removal that failed is what the caller is told; a name that is gone
     // or cannot be opened has nothing to give back to.
     const attributes = openAttributes(io, root, name) catch return;
     defer release(io, attributes);
@@ -2322,8 +2322,10 @@ fn renameRouted(route: *const Route, from_dir: windows.HANDLE, from: []const u8,
 
 /// Delete the open file `handle`, named `name` in `dir`:
 /// `FileDispositionInformationEx` with POSIX semantics, so the name goes
-/// even while a scanner holds the file. A route has no delete by handle, so
-/// it deletes by name.
+/// even while a scanner holds the file. The disposition a file system
+/// without that one takes refuses a read-only file: its attribute is cleared
+/// for it, and put back if the file stays. A route has no delete by handle,
+/// so it deletes by name.
 pub fn dispose(io: Io, handle: windows.HANDLE, dir: windows.HANDLE, name: []const u8) UnlinkError!void {
     var flags: windows.FILE.DISPOSITION.INFORMATION.EX = .{ .Flags = .{
         .DELETE = true,
@@ -2337,6 +2339,12 @@ pub fn dispose(io: Io, handle: windows.HANDLE, dir: windows.HANDLE, name: []cons
     if (status == .INVALID_PARAMETER or status == .INVALID_INFO_CLASS or status == .NOT_SUPPORTED) {
         var legacy: windows.FILE.DISPOSITION.INFORMATION = .{ .DeleteFile = .TRUE };
         status = statusOf(try retryingNt(io, .dispose, name, ntSetInfo, .{ handle, std.mem.asBytes(&legacy), .Disposition }), .NOT_SUPPORTED);
+        if (status == .CANNOT_DELETE) if (try clearReadOnly(io, dir, name)) |had| {
+            var gone = false;
+            defer if (!gone) restoreAttributes(io, dir, name, had);
+            status = statusOf(try retryingNt(io, .dispose, name, ntSetInfo, .{ handle, std.mem.asBytes(&legacy), .Disposition }), .NOT_SUPPORTED);
+            gone = status == .SUCCESS;
+        };
     }
     return switch (status) {
         .SUCCESS => {},

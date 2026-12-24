@@ -837,3 +837,32 @@ test "in place: a taken name, or a link at it, is PathAlreadyExists; discard rem
     p.discard(io);
     try expectContents(&s, "gone", null);
 }
+
+test "Windows: a read-only file is removed where a file system has no POSIX delete, and one that stays is read-only" {
+    if (!is_windows) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    const read_only: Io.File.Permissions = @fromBackingInt(1); // FILE_ATTRIBUTE_READONLY
+    const create: airlock.Pending.CreateOptions = .{ .mode = .{ .exact = read_only } };
+    _ = try airlock.writeFile(testing.io, s.dir(), "a", "old", .{ .create = create });
+    {
+        // A temp of a taken name.
+        const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{seam.fail(.dispose, 1, .NOT_SUPPORTED)} });
+        defer h.destroy();
+        const kept = try airlock.writeFile(h.io(), s.dir(), "a", "new", .{ .create = create, .commit = .{ .publish = .keep_existing } });
+        try testing.expect(kept.kept);
+        try expectNoTemps(&s);
+    }
+    {
+        // Refused without the attribute too.
+        const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{ seam.fail(.dispose, 1, .NOT_SUPPORTED), seam.fail(.dispose, 3, .CANNOT_DELETE) } });
+        defer h.destroy();
+        try testing.expectError(error.AccessDenied, airlock.remove(h.io(), s.dir(), "a", .{}));
+        try expectContents(&s, "a", "old");
+        try testing.expect((try airlock.stat(testing.io, s.dir(), "a", .{})).attributes & 1 != 0); // FILE_ATTRIBUTE_READONLY
+    }
+    const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{seam.fail(.dispose, 1, .NOT_SUPPORTED)} });
+    defer h.destroy();
+    _ = try airlock.remove(h.io(), s.dir(), "a", .{});
+    try expectContents(&s, "a", null);
+}

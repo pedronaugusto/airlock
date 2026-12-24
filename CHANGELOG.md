@@ -39,6 +39,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `pruneTemps` removes temps on a file system whose directories do not say what an entry is (XFS without `ftype`, some network and FUSE mounts).
 - `Volume.of` answers on every Linux target: 32-bit ones, s390x and 64-bit PowerPC as x86_64 and aarch64.
 - On 32-bit Linux without a C library a file past 2 GiB is synced by its path and written through a `Pending`. `writeback_bytes` starts no early writeback on a 32-bit target.
+- A read-only file or temp on a Windows file system without the POSIX delete (FAT, some SMB servers) is removed, by `remove`, `pruneTemps` and a commit or discard that takes its temp away. It was `error.AccessDenied`, or a temp left behind.
 - A replace on Windows that fails on a file system without the POSIX rename (FAT, some SMB servers) leaves a read-only target read-only.
 - `setTimes` gives a time the system's call cannot hold as the nearest one it can: on Windows the years 1601 to 30828, elsewhere what a `timespec` counts.
 
