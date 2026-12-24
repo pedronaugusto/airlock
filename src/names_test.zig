@@ -790,6 +790,17 @@ test "on Windows a link to a directory is a directory link, entered, and any oth
     try testing.expectEqual(@as(usize, 0), (try s.entries(".")).prefixed);
 }
 
+test "a stat of a path the disk cannot read is InputOutput, as one of an open file is" {
+    if (is_windows or !is_tested_os) return error.SkipZigTest;
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    try s.write("a", "x");
+    const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{ seam.always(.stat, seam.io_error), seam.always(.stat_id, seam.io_error) } });
+    defer h.destroy();
+    try testing.expectError(error.InputOutput, airlock.stat(h.io(), s.dir(), "a", .{}));
+    try testing.expectError(error.InputOutput, airlock.FileId.ofPath(h.io(), s.dir(), "a", .{}));
+}
+
 test "setTimes sets a directory's times and a link's own, never its target's" {
     if (!is_tested_os) return error.SkipZigTest;
     var s: harness.Scratch = .init();

@@ -1026,6 +1026,7 @@ fn statPathFailure(e: posix.E) StatPathError {
         .LOOP => error.SymLinkLoop,
         .NAMETOOLONG => error.NameTooLong,
         .NOMEM => error.SystemResources,
+        .IO => error.InputOutput,
         else => posix.unexpectedErrno(e),
     };
 }
