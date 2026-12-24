@@ -30,7 +30,7 @@ that filled it. A clone keeps the temp's permissions: Linux's `FICLONE` writes
 into the temp's own inode, and Darwin's `fclonefileat`, which makes its own file
 with the source's mode, is renamed over the temp and given the temp's mode,
 read from it. Darwin clones only a random temp, whose prefix names the clone's
-own temporary name; an exact temp, or one written in place, is copied. So is a
+own temporary name; an exact or suffixed temp, or one written in place, is copied. So is a
 source its group or everyone may read or write where they may not the temp: the
 clone would be open to them until it is given the temp's mode.
 

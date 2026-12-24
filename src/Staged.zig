@@ -44,6 +44,9 @@ base_start: usize,
 /// A random temp name, or the destination's name and a suffix, inline;
 /// empty for an exact name.
 temp: TempName = .init,
+/// How long the prefix of a random temp name is; null for a name that was
+/// not drawn (a suffixed one is in `temp` too).
+drawn_prefix: ?usize = null,
 /// An exact temp name, borrowed.
 exact: []const u8,
 /// `Temp.in_place`: the file is under its own name, and nothing renames it.
@@ -210,6 +213,7 @@ pub fn move(p: *Staged) Staged {
         .dest = p.dest,
         .base_start = p.base_start,
         .temp = p.temp,
+        .drawn_prefix = p.drawn_prefix,
         .exact = p.exact,
         .in_place = p.in_place,
         .state = p.state,
@@ -255,6 +259,7 @@ fn createTemp(p: *Staged, io: Io, options: CreateOptions, mode: Io.File.Permissi
         },
         .random => |prefix| {
             if (prefix.len > max_prefix or paths.baseStart(prefix) != 0) return error.BadPathName;
+            p.drawn_prefix = prefix.len;
             var draws: u32 = 0;
             while (true) {
                 const drawn = drawName(io, prefix);
@@ -633,7 +638,7 @@ pub fn leave(p: *const Staged, err: diagnostics_mod.LeftError) void {
 /// place, and on Darwin, whose clone makes its own file under a new name,
 /// only a random temp.
 pub fn canClone(p: *const Staged) bool {
-    return !p.in_place and (!is_darwin or (p.temp.len() >= random_len and p.exact.len == 0));
+    return !p.in_place and (!is_darwin or p.drawn_prefix != null);
 }
 
 /// Makes the open temp, still empty, a copy-on-write clone of `src` where
@@ -652,7 +657,7 @@ pub fn cloneFrom(p: *Staged, io: Io, src: sys.Handle) (sys.CloneError || sys.Ren
     const from: Io.File = .{ .handle = src, .flags = .{ .nonblocking = false } };
     const others = 0o066; // the group's and everyone's read and write bits
     if ((try from.stat(io)).permissions.toMode() & others & ~mode.toMode() != 0) return .refused;
-    const prefix = p.tempName()[0 .. p.temp.len() - random_len];
+    const prefix = p.tempName()[0 .. p.drawn_prefix orelse assert.never("canClone: a clone on Darwin is of a random temp")];
     var draws: u32 = 0;
     const drawn = while (true) {
         const candidate = drawName(io, prefix);

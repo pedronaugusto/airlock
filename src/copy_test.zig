@@ -180,6 +180,29 @@ test "on Darwin an exact temp is copied, and clone always refuses it" {
     try testing.expectError(error.CloneUnsupported, p.copyFrom(io, from, .{ .clone = .always }));
 }
 
+test "on Darwin a temp named for its destination is copied, however long the name is" {
+    if (!is_darwin) return error.SkipZigTest;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try source(io, tmp.dir, "src", 3000, 6);
+    const from = try tmp.dir.openFile(io, "src", .{});
+    defer from.close(io);
+    // With the suffix, as long as a random name, and past the longest one.
+    for ([_][]const u8{ "a-name-of-thirty-characters-xx", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }) |name| {
+        {
+            var p = try airlock.create(io, tmp.dir, name, .{ .temp = .{ .suffix = ".lock" } });
+            defer p.discard(io);
+            try testing.expectError(error.CloneUnsupported, p.copyFrom(io, from, .{ .clone = .always }));
+        }
+        var lock = try airlock.lock(io, tmp.dir, name, .{});
+        defer lock.release(io);
+        try testing.expectEqual(.copy, try lock.pending.copyFrom(io, from, .{}));
+        _ = try lock.commit(io, .{});
+        try expectSame(io, tmp.dir, "src", name);
+    }
+}
+
 const seam = @import("airlock.testing");
 const Seam = seam.Seam;
 const is_linux = builtin.target.os.tag == .linux;
