@@ -274,7 +274,9 @@ test "a rename that preserves moves a read-only file, synced or not" {
     const file = try s.dir().openFile(testing.io, "a", .{ .mode = .read_write });
     defer file.close(testing.io);
     const was = (try file.stat(testing.io)).permissions;
-    try file.setPermissions(testing.io, was.setReadOnly(true));
+    // std's own `setReadOnly` does not compile for Windows.
+    const read_only: Io.File.Permissions = if (is_windows) @fromBackingInt(1) else was.setReadOnly(true); // FILE_ATTRIBUTE_READONLY
+    try file.setPermissions(testing.io, read_only);
     // Writable again, so that the directory can be removed.
     defer file.setPermissions(testing.io, was) catch {};
     var buffer: [4]u8 = undefined;
