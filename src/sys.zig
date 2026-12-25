@@ -2060,8 +2060,7 @@ fn clearReadOnly(io: Io, root: windows.HANDLE, name: []const u8) Io.Cancelable!?
 fn restoreAttributes(io: Io, root: windows.HANDLE, name: []const u8, had: windows.FILE.ATTRIBUTE) void {
     const protection = io.swapCancelProtection(.blocked);
     defer _ = io.swapCancelProtection(protection);
-    // The rename or removal that failed is what the caller is told; a name that is gone
-    // or cannot be opened has nothing to give back to.
+    // glint-ignore: Z026 -- the rename or removal that failed is what the caller is told; a name that is gone or cannot be opened has nothing to give back to
     const attributes = openAttributes(io, root, name) catch return;
     defer release(io, attributes);
     // glint-ignore: Z026 -- the rename or removal that failed is what the caller is told
@@ -2207,10 +2206,9 @@ const settable: struct { first: Io.Timestamp, last: Io.Timestamp } = if (is_wind
     .first = windows.fromSysTime(1),
     .last = windows.fromSysTime(std.math.maxInt(i64)),
 } else .{
-    .first = Io.Timestamp.zero.addDuration(.fromSeconds(std.math.minInt(@FieldType(posix.timespec, "sec")))),
+    .first = timestamp(std.math.minInt(@FieldType(posix.timespec, "sec")), 0),
     // The last nanosecond of the last second.
-    .last = Io.Timestamp.zero.addDuration(.fromSeconds(std.math.maxInt(@FieldType(posix.timespec, "sec"))))
-        .addDuration(.fromSeconds(1)).subDuration(.fromNanoseconds(1)),
+    .last = timestamp(std.math.maxInt(@FieldType(posix.timespec, "sec")), 999_999_999),
 };
 
 /// `time`, or the nearest one the system's call can be given.
