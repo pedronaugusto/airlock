@@ -1,6 +1,6 @@
 .{
     .name = .airlock,
-    .version = "0.8.3",
+    .version = "0.9.0",
     .minimum_zig_version = "0.17.0",
     .fingerprint = 0xba8f3100e8eefbad,
     // What a consumer fetches: the module and its documents. The tests,
@@ -16,14 +16,22 @@
     },
     .dependencies = .{
         .aegis = .{
-            .url = "git+https://github.com/pedronaugusto/aegis?ref=v0.5.1#1114a8af2ebaa48bee6aa21ba89f077ed6ea65a0",
-            .hash = "aegis-0.5.1-rsxourZqDgA5PtZgqxWGXDk3Pi5lhNR_x5RuATjKxETM",
+            .url = "git+https://github.com/pedronaugusto/aegis?ref=v0.6.0#4316d55f13214f2c2ede08677e947c0dd57b1993",
+            .hash = "aegis-0.6.0-rsxouhplDwC0BU9owGD90dg7gLVM0sOEkevGPTkI4kAM",
         },
     },
     .dev_dependencies = .{
         .shakedown = .{
-            .url = "git+https://github.com/pedronaugusto/shakedown?ref=v0.8.3#6f72708d7d75a810dc9b33bd6d8ebba476647ab9",
-            .hash = "shakedown-0.8.3-BR8U4zqoIADizT7FXO9_DKEk-XIkExhQkcpBoZRGcwCO",
+            .url = "git+https://github.com/pedronaugusto/shakedown?ref=v0.9.0#ed18b4b88aa3ab307802498d474d9537e0cb7138",
+            .hash = "shakedown-0.9.0-BR8U48_kIgAEUIgIUgU3FaCq_J7wn4_1wequfcaKYVaB",
+        },
+    },
+    // shakedown 0.9.0, which the tests need, is written for aegis 0.5: its graph takes this one.
+    // It goes when shakedown 0.10.0 is pinned.
+    .overrides = .{
+        .aegis = .{
+            .url = "git+https://github.com/pedronaugusto/aegis?ref=v0.6.0#4316d55f13214f2c2ede08677e947c0dd57b1993",
+            .hash = "aegis-0.6.0-rsxouhplDwC0BU9owGD90dg7gLVM0sOEkevGPTkI4kAM",
         },
     },
     .tools = .{

@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-25
+
 ### Breaking
 
 - `Lock.commit` fails with `Lock.CommitError`, `Pending.CommitError` with `error.LockLost` and the errors of opening the lock's directory and looking at its file again, which only a lock closed by `Lock.close` meets. One call commits an open lock and a closed one, so its set is the wider. Migration: a function that returns what `Lock.commit` fails with names `Lock.CommitError` where it named `Pending.CommitError`, and a `switch` over the whole set gains an arm for `error.LockLost`.
@@ -21,6 +23,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Pins aegis 0.6.0.
 - `airlock.testing`: a `create` or `writeFile` that takes the permissions of the file it replaces (`.mode = .inherit`, the default) records `stat` first, and on Windows the `close` after it. A test that counts or lists calls has one more.
 
 ### Fixed
