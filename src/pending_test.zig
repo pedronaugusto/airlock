@@ -62,12 +62,13 @@ test "a replace at data: 2 F on Linux and Windows, 1 B + 1 F on Darwin" {
     try testing.expectEqual(if (is_darwin) airlock.Reached.full else airlock.Reached.data, done.reached);
     try expectContents(&s, "HEAD", "new");
     try expectNoTemps(&s);
-    // The temp takes the permissions of the file it replaces (on Windows
-    // only a read-only attribute, which "HEAD" does not have).
+    // The temp takes the permissions of the file it replaces, looked at
+    // first (on Windows only a read-only attribute, which "HEAD" does not
+    // have).
     if (is_windows) {
-        try expectCalls(h, &.{ .create_temp, .sync_data, .open_dir, .win_rename_ex, .sync_dir, .close, .close });
+        try expectCalls(h, &.{ .stat, .close, .create_temp, .sync_data, .open_dir, .win_rename_ex, .sync_dir, .close, .close });
     } else {
-        try expectCalls(h, &.{ .create_temp, .set_mode, temp_sync, .close, .rename, .sync_dir });
+        try expectCalls(h, &.{ .stat, .create_temp, .set_mode, temp_sync, .close, .rename, .sync_dir });
     }
 }
 
@@ -80,17 +81,17 @@ test "a replace at ordered stops before the directory; at none it syncs nothing"
     const ordered = try airlock.writeFile(h.io(), s.dir(), "a", "1", .{ .commit = .{ .level = .ordered } });
     try testing.expectEqual(airlock.Reached.ordered, ordered.reached);
     if (is_windows) {
-        try expectCalls(h, &.{ .create_temp, .sync_data, .win_rename_ex, .close });
+        try expectCalls(h, &.{ .stat, .create_temp, .sync_data, .win_rename_ex, .close });
     } else {
-        try expectCalls(h, &.{ .create_temp, temp_sync, .close, .rename });
+        try expectCalls(h, &.{ .stat, .create_temp, temp_sync, .close, .rename });
     }
     h.reset();
     const none = try airlock.writeFile(h.io(), s.dir(), "b", "2", .{ .commit = .{ .level = .none } });
     try testing.expectEqual(airlock.Reached.none, none.reached);
     if (is_windows) {
-        try expectCalls(h, &.{ .create_temp, .win_rename_ex, .close });
+        try expectCalls(h, &.{ .stat, .create_temp, .win_rename_ex, .close });
     } else {
-        try expectCalls(h, &.{ .create_temp, .close, .rename });
+        try expectCalls(h, &.{ .stat, .create_temp, .close, .rename });
     }
     try expectContents(&s, "a", "1");
     try expectContents(&s, "b", "2");
@@ -104,7 +105,7 @@ test "Darwin with barrier off: a full flush on the file and on the directory" {
     defer h.destroy();
     const done = try airlock.writeFile(h.io(), s.dir(), "a", "1", .{ .commit = .{ .barrier = false } });
     try testing.expectEqual(airlock.Reached.full, done.reached);
-    try expectCalls(h, &.{ .create_temp, .sync_full, .close, .rename, .sync_dir });
+    try expectCalls(h, &.{ .stat, .create_temp, .sync_full, .close, .rename, .sync_dir });
 }
 
 test "a nested destination opens its directory once and syncs that one" {

@@ -57,7 +57,7 @@ fn faultClasses(call: Call) []const shakedown.IoFault {
         .symlink => &(common ++ [_]F{.{ .fail = error.EXIST }}),
         .create_temp => &.{ .{ .fail = error.ACCES }, .{ .fail = error.NOSPC }, .{ .fail = error.INTR }, .{ .fail = error.Canceled } },
         .open_dir, .open_file, .unlink => &.{ .{ .fail = error.ACCES }, .{ .fail = error.INTR }, .{ .fail = error.Canceled } },
-        .stat_id => &.{ .{ .fail = error.ACCES }, .{ .fail = error.INTR }, .{ .fail = error.Canceled } },
+        .stat_id, .stat => &.{ .{ .fail = error.ACCES }, .{ .fail = error.INTR }, .{ .fail = error.Canceled } },
         .getfl => &.{ .{ .fail = error.ACCES }, .{ .fail = error.INTR } },
         // Two filesystems: the copy is made another way.
         .clone => &(common ++ [_]F{.{ .fail = error.XDEV }}),

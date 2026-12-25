@@ -337,13 +337,11 @@ pub fn isRandomName(name: []const u8, prefix: []const u8) bool {
 
 /// The permissions of the file at the destination, or null if there is none.
 fn destinationMode(p: *Staged, io: Io) CreateError!?Io.File.Permissions {
-    const stat = p.parent.dir().statFile(io, p.baseName(), .{}) catch |err| switch (err) {
+    const stat = sys.statPath(io, p.parent.dir().handle, p.baseName(), true) catch |err| switch (err) {
         error.FileNotFound => return null,
         else => |e| return e,
     };
-    if (!Io.File.Permissions.has_executable_bit) return stat.permissions;
-    // Without the file's kind, which std's stat leaves in.
-    return .fromMode(stat.permissions.toMode() & 0o7777);
+    return stat.permissions;
 }
 
 /// The temp's name in the destination's directory.

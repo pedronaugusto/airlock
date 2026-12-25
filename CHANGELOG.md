@@ -19,11 +19,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `renamePreserveUnsynced(io, old_dir, old, new_dir, new, busy_deadline)` (`RenamePreserveUnsyncedError`): the same rename with no sync after it, as `renameUnsynced` is `rename`'s.
 - `airlock.testing`'s `Seam.create` and `Seam.over` refuse a simulation without a disk, `error.SimulationWithoutDisk`: airlock's calls went to the real system without a word. A test that did this fails once its package takes this version.
 
+### Changed
+
+- `airlock.testing`: a `create` or `writeFile` that takes the permissions of the file it replaces (`.mode = .inherit`, the default) records `stat` first, and on Windows the `close` after it. A test that counts or lists calls has one more.
+
 ### Fixed
 
 - `create` makes the temp of a replace with the permissions of the file it replaces, and a temp with exact permissions with those: it is never open to more than the file it will be. On macOS a source its group or everyone may read or write where they may not the copy is copied, not cloned, and `clone = .always` is `error.CloneUnsupported` there.
 - A path to a file at a drive's root on Windows (`C:\config.json`, `\\?\C:\config.json`) is a file in the root. `create`, `writeFile`, `lock`, `copyFile`, `symLink` and `Batch` opened `C:`, the drive's current directory, made the file there, over one of the same name, and returned as if they had made the one named; `rename` and `remove` synced that directory instead of the root. `C:name` is `name` in the drive's current directory.
-- A name longer than a name may be is `error.NameTooLong` on Windows from every call that takes one, as on every other system. Where Windows was asked about it, it was `error.BadPathName`.
+- A name longer than a name may be is `error.NameTooLong` on Windows from `create`, `writeFile`, `lock`, `rename` and `stat`, as on every other system. Where Windows was asked about it, it was `error.BadPathName`.
+- `create` and `writeFile` to a name longer than a name may be are `error.NameTooLong` on Linux. Looking at the file they would replace panicked in a Debug build and was `error.Unexpected` in the others.
 - A drive's name after a directory on Windows (`dir\C:name`) is `error.BadPathName` from `create`, `writeFile`, `lock`, `copyFile` and `symLink`. They made the temp in `dir` and published it as `name` in the drive's current directory.
 - `Pending.copyFrom` on macOS copies into a temp named for its destination (`Temp.suffix`, and so a `Lock`), whatever the length of the name. From 26 bytes on it cloned, under a name `pruneTemps` could not find after a crash, and past 58 bytes it stopped the program.
 - `Pending.copyFrom` on macOS copies the source from its start wherever the file's descriptor stands, and leaves it there. A file read or copied before was copied from there on, so the copy was short or empty, and was published as whole, with `size` given too.

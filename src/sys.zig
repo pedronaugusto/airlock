@@ -1237,7 +1237,7 @@ fn routedFull(route: *const Route, stat: Io.File.Stat) Full {
         .kind = stat.kind,
         .size = stat.size,
         .mode = mode,
-        .permissions = stat.permissions,
+        .permissions = if (Io.File.Permissions.has_executable_bit) permissionsOfMode(mode) else stat.permissions,
         .mtime = stat.mtime,
         .ctime = stat.ctime,
         .birth = null,

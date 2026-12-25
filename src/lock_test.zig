@@ -439,6 +439,11 @@ test "a suffixed temp is refused a separator, and a name past the longest" {
     for ([_][]const u8{ &long, &past }) |name| for ([_]airlock.Mode{ .inherit, .default }) |mode| {
         try testing.expectError(error.NameTooLong, airlock.create(io, tmp.dir, name, .{ .temp = .{ .suffix = ".lock" }, .mode = mode }));
     };
+    try testing.expectError(error.NameTooLong, airlock.writeFile(io, tmp.dir, &past, "text", .{}));
+    try testing.expectError(error.NameTooLong, airlock.lock(io, tmp.dir, &past, .{}));
+    try testing.expectError(error.NameTooLong, airlock.stat(io, tmp.dir, &past, .{}));
+    try tmp.dir.writeFile(io, .{ .sub_path = "short", .data = "" });
+    try testing.expectError(error.NameTooLong, airlock.rename(io, tmp.dir, "short", tmp.dir, &past, .{}));
 }
 
 /// One thing that happened, said once by the side it happened on.
