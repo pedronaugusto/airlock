@@ -2060,7 +2060,7 @@ fn clearReadOnly(io: Io, root: windows.HANDLE, name: []const u8) Io.Cancelable!?
 fn restoreAttributes(io: Io, root: windows.HANDLE, name: []const u8, had: windows.FILE.ATTRIBUTE) void {
     const protection = io.swapCancelProtection(.blocked);
     defer _ = io.swapCancelProtection(protection);
-    // The rename or removal that failed is what the caller is told; a name that is gone or cannot be opened has nothing to give back to.
+    // glint-ignore: Z026 -- the rename or removal that failed is what the caller is told, and a name that is gone or cannot be opened has nothing to give back to
     const attributes = openAttributes(io, root, name) catch return;
     defer release(io, attributes);
     // glint-ignore: Z026 -- the rename or removal that failed is what the caller is told
