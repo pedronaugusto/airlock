@@ -2064,6 +2064,7 @@ fn restoreAttributes(io: Io, root: windows.HANDLE, name: []const u8, had: window
     // or cannot be opened has nothing to give back to.
     const attributes = openAttributes(io, root, name) catch return;
     defer release(io, attributes);
+    // glint-ignore: Z026 -- the rename or removal that failed is what the caller is told
     _ = setAttributes(io, attributes, had) catch .CANCELLED;
 }
 
