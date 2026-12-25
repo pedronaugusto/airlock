@@ -432,8 +432,13 @@ test "a suffixed temp is refused a separator, and a name past the longest" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     try testing.expectError(error.BadPathName, airlock.create(io, tmp.dir, "x", .{ .temp = .{ .suffix = "/lock" } }));
+    // The longest a system's names may be in bytes, and one past the 255 every one of them takes: refused by the temp's name,
+    // by the look at the file already there (`.inherit`) or by the create.
     const long: [std.Io.Dir.max_name_bytes]u8 = @splat('n');
-    try testing.expectError(error.NameTooLong, airlock.create(io, tmp.dir, &long, .{ .temp = .{ .suffix = ".lock" } }));
+    const past: [256]u8 = @splat('n');
+    for ([_][]const u8{ &long, &past }) |name| for ([_]airlock.Mode{ .inherit, .default }) |mode| {
+        try testing.expectError(error.NameTooLong, airlock.create(io, tmp.dir, name, .{ .temp = .{ .suffix = ".lock" }, .mode = mode }));
+    };
 }
 
 /// One thing that happened, said once by the side it happened on.

@@ -1812,6 +1812,15 @@ fn ntNameStatus(err: Io.Dir.PathNameError) windows.NTSTATUS {
     };
 }
 
+/// What NT said to `path`. It answers a component past the longest a name may be as it answers one with a character no
+/// name has, `OBJECT_NAME_INVALID`: the first is `NAME_TOO_LONG` here, as its callers tell it.
+fn ntNamed(status: windows.NTSTATUS, path: []const u16) windows.NTSTATUS {
+    if (status != .OBJECT_NAME_INVALID) return status;
+    var components = std.mem.splitScalar(u16, path, '\\');
+    while (components.next()) |component| if (component.len > windows.NAME_MAX) return .NAME_TOO_LONG;
+    return status;
+}
+
 /// `NtCreateFile` on `name` relative to `root` (`root` itself when `name`
 /// is empty).
 fn ntCreate(
@@ -1834,7 +1843,8 @@ fn ntCreate(
     }
     const attr: windows.OBJECT.ATTRIBUTES = .{ .RootDirectory = if (absolute) null else root, .ObjectName = &nt };
     var iosb: windows.IO_STATUS_BLOCK = std.mem.zeroes(windows.IO_STATUS_BLOCK);
-    return windows.ntdll.NtCreateFile(handle, access, &attr, &iosb, null, attributes, share, disposition, options, null, 0);
+    const status = windows.ntdll.NtCreateFile(handle, access, &attr, &iosb, null, attributes, share, disposition, options, null, 0);
+    return if (name.len == 0) status else ntNamed(status, space.span());
 }
 
 /// A directory opened relative to `root` (`sub_path` empty: `root` itself
@@ -2334,7 +2344,7 @@ fn ntRenameByHandle(handle: windows.HANDLE, root: windows.HANDLE, name: []const 
         .RootDirectory = if (absolute) null else root,
         .FileName = space.span(),
     });
-    return ntSetInfo(handle, info.toBuffer(), if (posix_semantics) .RenameEx else .Rename);
+    return ntNamed(ntSetInfo(handle, info.toBuffer(), if (posix_semantics) .RenameEx else .Rename), space.span());
 }
 
 /// `FileLinkInformation` on `handle`: `name` in `root` a second name for
@@ -2349,7 +2359,7 @@ fn ntLinkByHandle(handle: windows.HANDLE, root: windows.HANDLE, name: []const u8
         .RootDirectory = if (absolute) null else root,
         .FileName = space.span(),
     });
-    return ntSetInfo(handle, info.toBuffer(), .Link);
+    return ntNamed(ntSetInfo(handle, info.toBuffer(), .Link), space.span());
 }
 
 /// `link` on Windows: the file `old` names in `old_dir`, the link itself if
