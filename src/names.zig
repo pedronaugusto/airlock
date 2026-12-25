@@ -848,7 +848,7 @@ pub fn pruneTemps(io: Io, dir: Io.Dir, prefix: []const u8, options: PruneOptions
         if (stat.kind != .file and stat.kind != .sym_link) continue;
         // Any writer may set the modification time; the change time is the
         // system's own. Zero on a file system that keeps none.
-        const touched: Io.Timestamp = .{ .nanoseconds = @max(stat.mtime.nanoseconds, stat.ctime.nanoseconds) };
+        const touched = if (stat.mtime.compare(.gt, stat.ctime)) stat.mtime else stat.ctime;
         if (Real.fromTimestamp(touched, .exact).saturatingDurationTo(now).compare(older_than) == .lt) continue;
         sys.unlink(io, dir.handle, entry.name) catch |err| switch (err) {
             error.FileNotFound => continue,

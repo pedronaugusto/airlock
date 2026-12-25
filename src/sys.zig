@@ -1055,7 +1055,7 @@ pub const Mark = struct {
     pub fn eql(a: Mark, b: Mark) bool {
         if (a.id.volume != b.id.volume or a.id.file != b.id.file) return false;
         const born = a.birth orelse return b.birth == null;
-        return born.nanoseconds == (b.birth orelse return false).nanoseconds;
+        return born.compare(.eq, b.birth orelse return false);
     }
 };
 
@@ -2206,15 +2206,17 @@ const settable: struct { first: Io.Timestamp, last: Io.Timestamp } = if (is_wind
     .first = windows.fromSysTime(1),
     .last = windows.fromSysTime(std.math.maxInt(i64)),
 } else .{
-    .first = .{ .nanoseconds = std.math.minInt(@FieldType(posix.timespec, "sec")) * std.time.ns_per_s },
-    .last = .{ .nanoseconds = std.math.maxInt(@FieldType(posix.timespec, "sec")) * std.time.ns_per_s + std.time.ns_per_s - 1 },
+    .first = Io.Timestamp.zero.addDuration(.fromSeconds(std.math.minInt(@FieldType(posix.timespec, "sec")))),
+    // The last nanosecond of the last second.
+    .last = Io.Timestamp.zero.addDuration(.fromSeconds(std.math.maxInt(@FieldType(posix.timespec, "sec"))))
+        .addDuration(.fromSeconds(1)).subDuration(.fromNanoseconds(1)),
 };
 
 /// `time`, or the nearest one the system's call can be given.
 fn withinSettable(time: Io.File.SetTimestamp) Io.File.SetTimestamp {
     return switch (time) {
         .unchanged, .now => time,
-        .new => |t| .{ .new = .{ .nanoseconds = std.math.clamp(t.nanoseconds, settable.first.nanoseconds, settable.last.nanoseconds) } },
+        .new => |t| .{ .new = if (t.compare(.lt, settable.first)) settable.first else if (t.compare(.gt, settable.last)) settable.last else t },
     };
 }
 
