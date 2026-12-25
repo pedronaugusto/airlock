@@ -626,27 +626,27 @@ fn removeTemp(p: *Staged, io: Io) void {
     const place = p.beside(&buffer, p.tempName());
     if (is_windows and p.file != null) {
         // By handle: the name is what a hook sees, and a route deletes by.
-        const named = place orelse Place{ .dir = p.root.get(), .path = p.tempName() };
-        sys.dispose(io, p.tempFile().handle, named.dir.handle, named.path) catch |err| p.leave(sys.leftover(err));
+        const named = place orelse Place{ .dir = p.root, .path = p.tempName() };
+        sys.dispose(io, p.tempFile().handle, named.dir.get().handle, named.path) catch |err| p.leave(sys.leftover(err));
         p.closeFile(io);
         return;
     }
     p.closeFile(io);
     const named = place orelse return p.leave(error.NameTooLong);
-    sys.unlink(io, named.dir.handle, named.path) catch |err| p.leave(sys.leftover(err));
+    sys.unlink(io, named.dir.get().handle, named.path) catch |err| p.leave(sys.leftover(err));
 }
 
 /// A name and the directory it is relative to.
-pub const Place = struct { dir: Io.Dir, path: []const u8 };
+pub const Place = struct { dir: aegis.own.Unowned(Io.Dir), path: []const u8 };
 
 /// Where `name`, in the destination's directory, is reached from: that
 /// directory while it is held, else the one the caller named the destination
 /// relative to, with the path to it written into `buffer`; null where the
 /// two together are longer than a path may be.
 pub fn beside(p: *Staged, buffer: *[Io.Dir.max_path_bytes]u8, name: []const u8) ?Place {
-    if (p.parent.get()) |dir| return .{ .dir = dir, .path = name };
+    if (p.parent.get()) |dir| return .{ .dir = .of(dir), .path = name };
     const path = std.mem.print(buffer, "{s}{s}", .{ p.dest[0..p.base_start], name }) catch return null;
-    return .{ .dir = p.root.get(), .path = path };
+    return .{ .dir = p.root, .path = path };
 }
 
 /// Tells the caller's diagnostics, where it gave them, that a name the
@@ -950,8 +950,8 @@ fn find(p: *Staged, io: Io, mark: sys.Mark, purpose: sys.OpenFor, busy: Io.Durat
 }
 
 fn markThere(p: *Staged, io: Io, place: Place, purpose: sys.OpenFor, busy: Io.Duration) sys.StatPathError!sys.Mark {
-    if (!is_windows) return sys.markAt(io, place.dir.handle, place.path);
-    p.file = .init(.{ .handle = try platform.openFileFor(io, place.dir.handle, place.path, purpose, busy), .flags = .{ .nonblocking = false } });
+    if (!is_windows) return sys.markAt(io, place.dir.get().handle, place.path);
+    p.file = .init(.{ .handle = try platform.openFileFor(io, place.dir.get().handle, place.path, purpose, busy), .flags = .{ .nonblocking = false } });
     errdefer p.closeFile(io);
     return sys.markOf(io, p.tempFile().handle);
 }

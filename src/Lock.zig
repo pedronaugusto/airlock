@@ -311,7 +311,7 @@ fn unmark(l: *Lock, io: Io) void {
     // cancelation point.
     const protection = io.swapCancelProtection(.blocked);
     defer _ = io.swapCancelProtection(protection);
-    place.dir.deleteFile(io, place.path) catch |err| staged.leave(sys.leftover(err));
+    place.dir.get().deleteFile(io, place.path) catch |err| staged.leave(sys.leftover(err));
 }
 
 /// What a held lock says of its holder.
