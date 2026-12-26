@@ -73,10 +73,19 @@ pub fn dev(b: *std.Build, tools: type) void {
     });
     const example_run = b.addRunArtifact(example);
     example_run.setCwd(p.path("."));
-    const examples_step = b.step("examples", "Build and run the usage example");
+    const examples_step = b.step("examples", "Build and run the examples");
     examples_step.dependOn(&example_run.step);
     test_step.dependOn(examples_step);
     check_step.dependOn(&example.step);
+    const quickstart = b.addExecutable(.{
+        .name = "quickstart",
+        .root_module = b.createModule(.{ .root_source_file = p.path("examples/quickstart.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "airlock", .module = module }} }),
+    });
+    const run_quickstart = b.addRunArtifact(quickstart);
+    run_quickstart.setCwd(b.tmpPath());
+    run_quickstart.expectExitCode(0);
+    examples_step.dependOn(&run_quickstart.step);
+    check_step.dependOn(&quickstart.step);
 
     b.getInstallStep().dependOn(check_step);
 

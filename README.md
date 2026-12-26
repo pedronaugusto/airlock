@@ -25,6 +25,32 @@ patch release never breaks.
 
 ## Usage
 
+<!-- BEGIN GENERATED zig build docs -- quickstart -->
+```zig
+const std = @import("std");
+const airlock = @import("airlock");
+
+pub fn main(init: std.process.Init) !void {
+    const io = init.io;
+    const dir = std.Io.Dir.cwd();
+
+    // Readers see the old file or the new one, never a part of it, and
+    // once this returns the new one survives a power cut.
+    const config = try airlock.writeFile(io, dir, "config.json", "{\"v\":2}\n", .{});
+    std.debug.print("config.json: {t}\n", .{config.reached});
+
+    // The same for contents written as they come: nothing is under the
+    // name until `commit`.
+    var report = try airlock.create(io, dir, "report.txt", .{});
+    defer report.discard(io);
+    var buffer: [4096]u8 = undefined;
+    const out = report.writer(io, &buffer);
+    for (1..4) |line| try out.print("line {d}\n", .{line});
+    _ = try report.commit(io, .{});
+}
+```
+<!-- END GENERATED -->
+
 [examples/usage.zig](examples/usage.zig) replaces a file durably, creates a
 directory durably, streams an object into a temp and publishes it only if the
 name is free, and compares two paths by identity.
