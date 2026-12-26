@@ -513,6 +513,8 @@ fn syncAt(io: Io, dir: Io.Dir, path: []const u8, blocking: ?*Blocking) platform.
 /// Why and where a path was refused: the component, a slice of the path.
 pub const Refusal = struct { why: paths.Escape, component: []const u8 };
 
+/// What `resolve` does with a missing directory, and where it says why it
+/// failed.
 pub const ResolveOptions = struct {
     /// Create the directories the path names that are missing, each synced
     /// into its parent as `makePath` syncs (an extractor's); null: a missing
@@ -524,6 +526,8 @@ pub const ResolveOptions = struct {
     diagnostics: ?*Diagnostics = null,
 };
 
+/// What `resolve` can fail with. Only `Escapes` says the path is not to be
+/// trusted; the rest is the filesystem's.
 pub const ResolveError = sys.OpenDirError || sys.MakeDirError || platform.DirSyncError || error{
     /// The path leaves the root: by its text (absolute, `..`, and on
     /// Windows a drive, a stream, a device or a stripped end) or through a

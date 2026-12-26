@@ -192,6 +192,8 @@ pub const CopyFromOptions = struct {
     size: ?u64 = null,
 };
 
+/// What `copyFrom` can fail with: the clone, the reads of the source and the
+/// writes of the temp. The temp is still the caller's to discard.
 pub const CopyFromError = sys.CloneError || sys.RenameError || sys.SetModeError || Io.File.StatError || Io.File.Reader.Error || Io.File.Reader.SeekError || Io.File.Writer.Error || Io.File.Writer.WriteFileError || Io.File.Writer.SeekError || error{
     /// `clone = .always` where the filesystem cannot clone this file into
     /// this temp, or, on Darwin, where the clone would be open to more
@@ -271,6 +273,8 @@ pub const Copied = struct {
     by: By,
 };
 
+/// What `copyFile` can fail with: opening the source, filling the temp and
+/// committing it.
 pub const CopyError = CreateError || CommitError || CopyFromError || Io.File.OpenError;
 
 /// A durable copy of `src_path` in `src_dir` at `dst_path` in `dst_dir`: a

@@ -47,6 +47,8 @@ pub const Holder = enum {
     pid_file,
 };
 
+/// How a lock is taken: whether to wait for one that is held, what it says
+/// of its holder, and what the new file is given.
 pub const Options = struct {
     contention: Contention = .fail,
     holder: Holder = .none,
