@@ -22,22 +22,14 @@
     },
     .dev_dependencies = .{
         .shakedown = .{
-            .url = "git+https://github.com/pedronaugusto/shakedown?ref=v0.9.0#ed18b4b88aa3ab307802498d474d9537e0cb7138",
-            .hash = "shakedown-0.9.0-BR8U48_kIgAEUIgIUgU3FaCq_J7wn4_1wequfcaKYVaB",
-        },
-    },
-    // shakedown 0.9.0, which the tests need, is written for aegis 0.5: its graph takes this one.
-    // It goes when shakedown 0.10.0 is pinned.
-    .overrides = .{
-        .aegis = .{
-            .url = "git+https://github.com/pedronaugusto/aegis?ref=v0.6.0#4316d55f13214f2c2ede08677e947c0dd57b1993",
-            .hash = "aegis-0.6.0-rsxouhplDwC0BU9owGD90dg7gLVM0sOEkevGPTkI4kAM",
+            .url = "git+https://github.com/pedronaugusto/shakedown?ref=v0.10.0#d137824dd090c7e01769463bc2db44d0ca7431eb",
+            .hash = "shakedown-0.10.0-BR8U43U2JAAJ67hJ1SHjx5Cg4-jT3CyqMGTdqTLFIVUM",
         },
     },
     .tools = .{
         .preflight = .{
-            .url = "git+https://github.com/pedronaugusto/preflight?ref=v0.24.1#1f2cb52261adf74a8c02c32b41ce00439a30de64",
-            .hash = "preflight-0.24.1-LX1ZwnuCQQAThk03S_-JkbJpYlGVKdveXucm9UJO-PNe",
+            .url = "git+https://github.com/pedronaugusto/preflight?ref=v0.25.1#a14bf3b68d248cdbb53627633c43fa01c65cdbe6",
+            .hash = "preflight-0.25.1-LX1Zwvj_RgBPH1MW26bHaD7WKnAucsOjiUWgEnLH-zt-",
         },
     },
 }

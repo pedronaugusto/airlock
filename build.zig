@@ -85,6 +85,12 @@ pub fn dev(b: *std.Build, tools: type) void {
     // by hand; CI invokes `--smoke`, which returns without measuring rows.
     //=====================================================================
 
+    // A project that depends on airlock by path, with the packages its
+    // manifest names: the build a consumer gets.
+    tools.preflight.addConsumerCheck(b, p, .{
+        .package = "airlock",
+        .program = p.path("ci/consumer.zig"),
+    });
     tools.preflight.addCi(b, p, .{
         .tests = test_step,
         // The release tier runs the suite with safety on, fuzzes its
@@ -99,12 +105,6 @@ pub fn dev(b: *std.Build, tools: type) void {
             .target = target,
             .optimize = optimize,
         },
-    });
-    // A project that depends on airlock by path, with the packages its
-    // manifest names: the build a consumer gets.
-    tools.preflight.addConsumerCheck(b, p, .{
-        .package = "airlock",
-        .program = p.path("ci/consumer.zig"),
     });
 }
 
