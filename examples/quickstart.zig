@@ -10,7 +10,7 @@ pub fn main(init: std.process.Init) !void {
     // Readers see the old file or the new one, never a part of it, and
     // once this returns the new one survives a power cut.
     const config = try airlock.writeFile(io, dir, "config.json", "{\"v\":2}\n", .{});
-    std.debug.print("config.json: {t}\n", .{config.reached});
+    std.debug.assert(config.reached.atLeast(.data));
 
     // The same for contents written as they come: nothing is under the
     // name until `commit`.
