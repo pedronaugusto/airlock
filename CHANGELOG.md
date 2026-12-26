@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Requires Zig 0.17.1 (`minimum_zig_version`).
 - The README opens its usage with a short whole program, `examples/quickstart.zig`, which the tests run.
 - Every name a module exports has a doc comment.
 

@@ -1,7 +1,7 @@
 .{
     .name = .airlock,
     .version = "0.9.0",
-    .minimum_zig_version = "0.17.0",
+    .minimum_zig_version = "0.17.1",
     .fingerprint = 0xba8f3100e8eefbad,
     // What a consumer fetches: the module and its documents. The tests,
     // benchmarks, examples and CI stay in the repository, behind build.zig's

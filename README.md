@@ -10,7 +10,7 @@ what volume a directory is on.
 
 ## Install
 
-Requires Zig 0.17. Fetch with `zig fetch --save
+Requires Zig 0.17.1. Fetch with `zig fetch --save
 git+https://github.com/pedronaugusto/airlock` and add the `airlock` module to
 your module's imports. It depends on `std` and on
 [aegis](https://github.com/pedronaugusto/aegis), for its typed ids, its owners
@@ -344,7 +344,7 @@ model below.
 
 ## Built with
 
-- [Zig](https://ziglang.org) 0.17.0 and its standard library; nothing is
+- [Zig](https://ziglang.org) 0.17.1 and its standard library; nothing is
   linked into the module.
 - [aegis](https://github.com/pedronaugusto/aegis) supplies the distinct volume
   and device ids, the typed batch slot index, the owners of the files and
