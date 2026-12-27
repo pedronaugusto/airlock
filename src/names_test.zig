@@ -1054,6 +1054,10 @@ test "symLink tells its diagnostics of a temp link it made and could not remove"
     try testing.expectEqual(@as(usize, 1), (try s.entries(".")).prefixed);
 }
 
+/// Every temp is this old, one made just now too, and one made just before the system set its clock
+/// back: a prune compares the clock with the time the file system gave the file.
+const any_age: Io.Duration = .fromSeconds(-60);
+
 test "pruneTemps removes old random temps and nothing else" {
     if (!is_tested_os) return error.SkipZigTest;
     var s: harness.Scratch = .init();
@@ -1065,7 +1069,7 @@ test "pruneTemps removes old random temps and nothing else" {
     defer h.destroy();
     // Fresh temps may be another process's work in progress.
     try testing.expectEqual(@as(u32, 0), try airlock.pruneTemps(h.io(), s.dir(), ".", .{}));
-    try testing.expectEqual(@as(u32, 2), try airlock.pruneTemps(h.io(), s.dir(), ".", .{ .older_than = .fromNanoseconds(0) }));
+    try testing.expectEqual(@as(u32, 2), try airlock.pruneTemps(h.io(), s.dir(), ".", .{ .older_than = any_age }));
     // Windows deletes by handle.
     try testing.expectEqual(@as(u32, 2), h.count(if (is_windows) .dispose else .unlink));
     var buffer: [4]u8 = undefined;
@@ -1083,10 +1087,10 @@ test "pruneTemps removes every temp it can and returns the first error" {
     const refusal: seam.Code = if (is_windows) .ACCESS_DENIED else .ACCES;
     const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{seam.fail(removal, 1, refusal)} });
     defer h.destroy();
-    try testing.expectError(error.AccessDenied, airlock.pruneTemps(h.io(), s.dir(), ".", .{ .older_than = .zero }));
+    try testing.expectError(error.AccessDenied, airlock.pruneTemps(h.io(), s.dir(), ".", .{ .older_than = any_age }));
     try testing.expectEqual(@as(usize, 1), (try s.entries(".")).count);
     // The one that stayed goes once it can.
-    try testing.expectEqual(@as(u32, 1), try airlock.pruneTemps(h.io(), s.dir(), ".", .{ .older_than = .zero }));
+    try testing.expectEqual(@as(u32, 1), try airlock.pruneTemps(h.io(), s.dir(), ".", .{ .older_than = any_age }));
 }
 
 test "pruneTemps leaves a temp its writer gave an old file's times" {
@@ -1113,7 +1117,7 @@ test "pruneTemps lists a directory its caller opened without iteration" {
     const io = testing.io;
     try tmp.dir.writeFile(io, .{ .sub_path = ".aaaaaaaaaaaaaaaaaaaaaaaaaa", .data = "x" });
     try tmp.dir.writeFile(io, .{ .sub_path = "keep", .data = "x" });
-    try testing.expectEqual(@as(u32, 1), try airlock.pruneTemps(io, tmp.dir, ".", .{ .older_than = .fromNanoseconds(0) }));
+    try testing.expectEqual(@as(u32, 1), try airlock.pruneTemps(io, tmp.dir, ".", .{ .older_than = any_age }));
     try testing.expectError(error.FileNotFound, tmp.dir.statFile(io, ".aaaaaaaaaaaaaaaaaaaaaaaaaa", .{}));
     _ = try tmp.dir.statFile(io, "keep", .{});
 }
@@ -1139,7 +1143,7 @@ test "pruneTemps asks what an entry is where the listing does not say" {
     // A directory of such a name is not a temp of airlock's.
     try s.dir().createDirPath(io, ".bbbbbbbbbbbbbbbbbbbbbbbbbb");
     var untyped: Untyped = .init(io, .{});
-    try testing.expectEqual(@as(u32, 1), try airlock.pruneTemps(untyped.io(), s.dir(), ".", .{ .older_than = .zero }));
+    try testing.expectEqual(@as(u32, 1), try airlock.pruneTemps(untyped.io(), s.dir(), ".", .{ .older_than = any_age }));
     try testing.expectError(error.FileNotFound, s.dir().statFile(io, ".aaaaaaaaaaaaaaaaaaaaaaaaaa", .{}));
     _ = try s.dir().statFile(io, "keep", .{});
     (try s.dir().openDir(io, ".bbbbbbbbbbbbbbbbbbbbbbbbbb", .{})).close(io);

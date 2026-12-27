@@ -194,7 +194,8 @@ pub const Operation = struct {
         for ([_][]const u8{ ".", "sub" }) |path| {
             var dir = try Io.Dir.cwd().openDir(io, path, .{ .iterate = true });
             defer dir.close(io);
-            _ = try airlock.pruneTemps(h.io(), dir, ".", .{ .older_than = .zero });
+            // A temp just made too, where the system set its clock back since.
+            _ = try airlock.pruneTemps(h.io(), dir, ".", .{ .older_than = .fromSeconds(-60) });
         }
     }
 
