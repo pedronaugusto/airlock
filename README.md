@@ -10,12 +10,12 @@ what volume a directory is on.
 
 ## Install
 
-Requires Zig 0.17.1. Fetch with `zig fetch --save
-git+https://github.com/pedronaugusto/airlock` and add the `airlock` module to
-your module's imports. It depends on `std` and on
+Requires Zig 0.17.1. Fetch with
+`zig fetch --save "git+https://github.com/pedronaugusto/airlock#v0.9.0"` and add
+the `airlock` module to your module's imports. It depends on `std` and on
 [aegis](https://github.com/pedronaugusto/aegis), for its typed ids, its owners
-of what airlock opens and its always-on contracts; the dependency brings it,
-and nothing is wired by hand.
+of what airlock opens and its always-on contracts; the dependency brings it, and
+nothing is wired by hand.
 
 ## Stability
 
