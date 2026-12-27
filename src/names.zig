@@ -241,7 +241,7 @@ fn isSameFile(io: Io, old_dir: Io.Dir, old: []const u8, new_dir: Io.Dir, new: []
     const from_parent = if (from_start == 0) "." else paths.parentPath(from, from_start);
     const to_parent = if (to_start == 0) "." else paths.parentPath(to, to_start);
     if (!sameId(try identify(io, new_dir, to_parent, true), try identify(io, old_dir, from_parent, true))) return true;
-    return !std.os.windows.eqlIgnoreCaseWtf8(from[from_start..], to[to_start..]);
+    return !sys.isRespelled(from[from_start..], to[to_start..]);
 }
 
 /// Whether both were found, and are one file.

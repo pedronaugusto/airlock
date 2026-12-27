@@ -1699,6 +1699,11 @@ pub fn exists(io: Io, dir: Handle, name: []const u8) StatPathError!bool {
     return true;
 }
 
+/// Whether two names differ in case alone, as Windows compares names.
+pub fn isRespelled(a: []const u8, b: []const u8) bool {
+    return windows.eqlIgnoreCaseWtf8(a, b);
+}
+
 pub const at_fdcwd: Handle = if (is_windows) undefined else posix.AT.FDCWD;
 
 // ---------------------------------------------------------------------
