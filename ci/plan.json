@@ -54,7 +54,7 @@
         {
           "name": "documented snippets",
           "os": "ubuntu-latest",
-          "work": "e6156b70320c1d409a515ebf8c76059dd73181b5b3d1a4f5466d32056bf8b8ac"
+          "work": "9cd79fab245959facc2d417419cbedb001ec4167826f017885ff835b236b76f1"
         },
         {
           "name": "test (ubuntu-latest, Debug)",
@@ -119,7 +119,7 @@
         {
           "name": "source checks",
           "os": "ubuntu-latest",
-          "work": "d8e2c557efb9cb84404c44c2f3ffd9bb5c11459585d797e1d1f3f3d9f1635fc9"
+          "work": "bb956ba26ace3b10e9bd2e9c0b8a90d1b35bac2e2e673760e9a8607bfc500138"
         },
         {
           "name": "Linux release legs (ReleaseSafe, hardened)",
