@@ -331,7 +331,7 @@ pub fn heldBy(io: Io, dir: Io.Dir, path: []const u8) (Io.Dir.AccessError || erro
     const lock_name = std.mem.print(&lock_buffer, "{s}.lock", .{path}) catch return error.NameTooLong;
     dir.access(io, lock_name, .{}) catch |err| switch (err) {
         error.FileNotFound => return null,
-        else => |e| return e,
+        else => |e| return sys.stdNamed(e, lock_name),
     };
     var pid_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const pid_name = std.mem.print(&pid_buffer, "{s}~pid.lock", .{path}) catch return error.NameTooLong;

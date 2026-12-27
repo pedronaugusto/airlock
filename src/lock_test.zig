@@ -446,6 +446,45 @@ test "a suffixed temp is refused a separator, and a name past the longest" {
     try testing.expectError(error.NameTooLong, airlock.rename(io, tmp.dir, "short", tmp.dir, &past, .{}));
 }
 
+/// std's `Io` where the system calls every name it does not take a bad one, as Windows does.
+const Refusing = struct {
+    vtable: Io.VTable,
+
+    fn init(base: Io) Refusing {
+        var vtable = base.vtable.*;
+        vtable.dirAccess = access;
+        vtable.dirOpenFile = openFile;
+        return .{ .vtable = vtable };
+    }
+
+    fn io(r: *const Refusing, base: Io) Io {
+        return .{ .userdata = base.userdata, .vtable = &r.vtable };
+    }
+
+    fn access(_: ?*anyopaque, _: Io.Dir, _: []const u8, _: Io.Dir.AccessOptions) Io.Dir.AccessError!void {
+        return error.BadPathName;
+    }
+
+    fn openFile(_: ?*anyopaque, _: Io.Dir, _: []const u8, _: Io.Dir.OpenFileOptions) Io.File.OpenError!Io.File {
+        return error.BadPathName;
+    }
+};
+
+test "a name past the longest is NameTooLong from lockHolder and from copyFile's source too, also where std says it is a bad one" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const refusing: Refusing = .init(testing.io);
+    const past: [256]u8 = @splat('n');
+    for ([_]Io{ testing.io, refusing.io(testing.io) }) |io| {
+        try testing.expectError(error.NameTooLong, airlock.lockHolder(io, tmp.dir, &past));
+        // A name that fits and whose lock's does not.
+        try testing.expectError(error.NameTooLong, airlock.lockHolder(io, tmp.dir, past[0..251]));
+        try testing.expectError(error.NameTooLong, airlock.copyFile(io, tmp.dir, &past, tmp.dir, "dst", .{}));
+    }
+    try testing.expectError(error.BadPathName, airlock.lockHolder(refusing.io(testing.io), tmp.dir, "a?b"));
+    try testing.expectError(error.BadPathName, airlock.copyFile(refusing.io(testing.io), tmp.dir, "a?b", tmp.dir, "dst", .{}));
+}
+
 /// One thing that happened, said once by the side it happened on.
 const Said = aegis.Signal(void);
 

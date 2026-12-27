@@ -1826,6 +1826,32 @@ fn ntNamed(status: windows.NTSTATUS, path: []const u16) windows.NTSTATUS {
     return status;
 }
 
+/// `err`, which std's `Io` gave for `path`, as airlock's own calls tell it: Windows answers a component past the longest a
+/// name may be as it answers one with a character no name has, and std passes both on as `BadPathName`. The first is
+/// `NameTooLong` here. A name with a NUL stays the bad one it is.
+pub fn stdNamed(err: anytype, path: []const u8) @TypeOf(err) {
+    if (err != error.BadPathName or std.mem.findScalar(u8, path, 0) != null) return err;
+    var components = std.mem.splitAny(u8, path, "/\\");
+    while (components.next()) |component| {
+        const units = std.unicode.calcWtf16LeLen(component) catch return err;
+        if (units > windows.NAME_MAX) return error.NameTooLong;
+    }
+    return err;
+}
+
+test "std's bad path name is a name too long where a component is past 255 units of UTF-16, and only there" {
+    const Error = error{ BadPathName, NameTooLong, FileNotFound };
+    const long: [255]u8 = @splat('n');
+    const wide: [510]u8 = @bitCast(@as([255][2]u8, @splat("\u{e9}".*)));
+    for ([_][]const u8{ &long, "a/" ++ &long, &wide, "a?b", "", &long ++ "n\x00", "\xff" ++ &long }) |path| {
+        try std.testing.expectEqual(@as(Error, error.BadPathName), stdNamed(@as(Error, error.BadPathName), path));
+    }
+    for ([_][]const u8{ &long ++ "n", "a/" ++ &long ++ "n/b", "a\\" ++ &long ++ "n", &wide ++ "n" }) |path| {
+        try std.testing.expectEqual(@as(Error, error.NameTooLong), stdNamed(@as(Error, error.BadPathName), path));
+        try std.testing.expectEqual(@as(Error, error.FileNotFound), stdNamed(@as(Error, error.FileNotFound), path));
+    }
+}
+
 /// `NtCreateFile` on `name` relative to `root` (`root` itself when `name`
 /// is empty).
 fn ntCreate(

@@ -12,6 +12,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The README opens its usage with a short whole program, `examples/quickstart.zig`, which the tests run.
 - Every name a module exports has a doc comment.
 
+### Fixed
+
+- A name longer than a name may be is `error.NameTooLong` on Windows from `lockHolder` (`Lock.heldBy`) and for the source of `copyFile`, as from airlock's other calls. It was `error.BadPathName`.
+
 ## [0.9.0] - 2026-12-25
 
 ### Breaking
