@@ -6,9 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-28
+
 ### Breaking
 
-- `lockHolder` (`Lock.heldBy`) fails with `Lock.HeldByError`, the errors of `stat`, where it had those of `std.Io.Dir.access`: a `switch` over the whole set gains their arms. A link at the lock's name is the lock, whatever it leads to, as it is for who takes it.
+- `lockHolder` (`Lock.heldBy`) fails with `Lock.HeldByError`, the errors of `stat`, where it had those of `std.Io.Dir.access`: a `switch` over the whole set gains their arms. A link at the lock's name is the lock, whatever it leads to, as it is for who takes it. It asks by airlock's own call, as the rest of airlock does: over a simulated disk it is given `airlock.testing`'s `Seam`.
 
 ### Changed
 
