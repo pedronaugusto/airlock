@@ -1807,10 +1807,19 @@ pub fn flushExWindows(io: Io, blocking: ?*Blocking, handle: windows.HANDLE, flag
 /// the function that makes it: a call a route answers never needs the name
 /// in NT's form, and runs on a simulation's small task stack.
 fn ntName(root: windows.HANDLE, name: []const u8) Io.Dir.PathNameError!Io.Threaded.WindowsPathSpace {
+    try stdTakes(name);
     return Io.Threaded.sliceToPrefixedFileW(root, name, .{}) catch |err| switch (err) {
         error.NameTooLong => error.NameTooLong,
         else => error.BadPathName,
     };
+}
+
+/// Refuses a path longer than any Windows has, 32,767 units: what std's `Io` and its conversion ask of their caller.
+pub fn stdTakes(path: []const u8) Io.Dir.PathNameError!void {
+    // A path takes no more units than it has bytes.
+    if (!is_windows or path.len <= windows.PATH_MAX_WIDE) return;
+    const units = std.unicode.calcWtf16LeLen(path) catch return error.BadPathName;
+    if (units > windows.PATH_MAX_WIDE) return error.NameTooLong;
 }
 
 /// The status a name that does not convert stands for.
@@ -1972,10 +1981,38 @@ fn openDirNoFollowWindows(io: Io, root: windows.HANDLE, name: []const u8) OpenDi
     return handle;
 }
 
+/// The most UTF-16 units a link's target has on Windows: a reparse point holds 16 KiB, of which the target takes twice its
+/// length, once to be followed and once to be shown, after a head of 20 bytes.
+const link_target_max = (windows.MAXIMUM_REPARSE_DATA_BUFFER_SIZE - 20) / (2 * @sizeOf(u16));
+
+/// Refuses a target longer than a Windows link holds, which std's `Dir.symLink` asks of its caller.
+fn linkTakes(target: []const u8) error{ NameTooLong, BadPathName }!void {
+    // An absolute one is written as NT names it: at most `\??\UNC\` for `\\`.
+    const room: usize = if (Io.Dir.path.isAbsoluteWindows(target)) link_target_max - 6 else link_target_max;
+    if (target.len <= room) return;
+    const units = std.unicode.calcWtf16LeLen(target) catch return error.BadPathName;
+    if (units > room) return error.NameTooLong;
+}
+
+test "a link's target is as long as a reparse point holds, counted in units of UTF-16" {
+    const long: [4091]u8 = @splat('n');
+    try linkTakes(&long);
+    try std.testing.expectError(error.NameTooLong, linkTakes(&long ++ "n"));
+    // Two bytes a unit.
+    const wide: [2 * 4091]u8 = @bitCast(@as([4091][2]u8, @splat("\u{e9}".*)));
+    try linkTakes(&wide);
+    try std.testing.expectError(error.NameTooLong, linkTakes(&wide ++ "n"));
+    try linkTakes("C:\\" ++ long[0..4082]);
+    try std.testing.expectError(error.NameTooLong, linkTakes("C:\\" ++ long[0..4083]));
+    try std.testing.expectError(error.BadPathName, linkTakes("\xff" ++ &long));
+}
+
 fn symLinkWindows(io: Io, target: []const u8, root: windows.HANDLE, name: []const u8, kind: LinkKind) SymLinkError!void {
     // The target is written into the link as it is: nothing else would
     // refuse a NUL in it.
     if (std.mem.findScalar(u8, target, 0) != null) return error.BadPathName;
+    try linkTakes(target);
+    try stdTakes(name);
     const flags: Io.Dir.SymLinkFlags = .{ .is_directory = kind == .directory };
     while (true) {
         try io.checkCancel();

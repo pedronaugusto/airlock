@@ -285,6 +285,7 @@ pub const CopyError = CreateError || CommitError || CopyFromError || Io.File.Ope
 /// copy is. Many copies made durable together are each a `create` and a
 /// `copyFrom`, added to a `Batch`.
 pub fn copyFile(io: Io, src_dir: Io.Dir, src_path: []const u8, dst_dir: Io.Dir, dst_path: []const u8, options: CopyOptions) CopyError!Copied {
+    try sys.stdTakes(src_path);
     const src = src_dir.openFile(io, src_path, .{}) catch |err| return sys.stdNamed(err, src_path);
     defer src.close(io);
     const found = try src.stat(io);

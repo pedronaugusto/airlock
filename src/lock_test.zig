@@ -452,7 +452,6 @@ const Refusing = struct {
 
     fn init(base: Io) Refusing {
         var vtable = base.vtable.*;
-        vtable.dirAccess = access;
         vtable.dirOpenFile = openFile;
         return .{ .vtable = vtable };
     }
@@ -461,27 +460,38 @@ const Refusing = struct {
         return .{ .userdata = base.userdata, .vtable = &r.vtable };
     }
 
-    fn access(_: ?*anyopaque, _: Io.Dir, _: []const u8, _: Io.Dir.AccessOptions) Io.Dir.AccessError!void {
-        return error.BadPathName;
-    }
-
     fn openFile(_: ?*anyopaque, _: Io.Dir, _: []const u8, _: Io.Dir.OpenFileOptions) Io.File.OpenError!Io.File {
         return error.BadPathName;
     }
 };
 
-test "a name past the longest is NameTooLong from lockHolder and from copyFile's source too, also where std says it is a bad one" {
+test "a name past the longest is NameTooLong from lockHolder, and from copyFile's source also where std says it is a bad one" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     const refusing: Refusing = .init(testing.io);
     const past: [256]u8 = @splat('n');
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "file", .data = "" });
+    try testing.expectError(error.NameTooLong, airlock.lockHolder(testing.io, tmp.dir, &past));
+    // A name that fits and whose lock's does not.
+    try testing.expectError(error.NameTooLong, airlock.lockHolder(testing.io, tmp.dir, past[0..251]));
     for ([_]Io{ testing.io, refusing.io(testing.io) }) |io| {
-        try testing.expectError(error.NameTooLong, airlock.lockHolder(io, tmp.dir, &past));
-        // A name that fits and whose lock's does not.
-        try testing.expectError(error.NameTooLong, airlock.lockHolder(io, tmp.dir, past[0..251]));
         try testing.expectError(error.NameTooLong, airlock.copyFile(io, tmp.dir, &past, tmp.dir, "dst", .{}));
     }
-    try testing.expectError(error.BadPathName, airlock.lockHolder(refusing.io(testing.io), tmp.dir, "a?b"));
+    // Longer than any path of Windows', which is 32,767 units, and than any of the others'.
+    const longest: [40_000]u8 = @splat('n');
+    try testing.expectError(error.NameTooLong, airlock.lockHolder(testing.io, tmp.dir, &longest));
+    try testing.expectError(error.NameTooLong, airlock.copyFile(testing.io, tmp.dir, &longest, tmp.dir, "dst", .{}));
+    try testing.expectError(error.NameTooLong, airlock.copyFile(testing.io, tmp.dir, "file", tmp.dir, &longest, .{}));
+    try testing.expectError(error.NameTooLong, airlock.stat(testing.io, tmp.dir, &longest, .{}));
+    // And a link's target longer than a link holds anywhere, asked before the right to make one.
+    try testing.expectError(error.NameTooLong, airlock.symLink(testing.io, tmp.dir, longest[0..5000], "link", .{}));
+    try testing.expectError(error.NameTooLong, airlock.symLink(testing.io, tmp.dir, "target", &longest, .{}));
+    // A character no name has on Windows, and any other has.
+    if (builtin.target.os.tag == .windows) {
+        try testing.expectError(error.BadPathName, airlock.lockHolder(testing.io, tmp.dir, "a?b"));
+    } else try testing.expectEqual(null, try airlock.lockHolder(testing.io, tmp.dir, "a?b"));
+    // Nothing is held below a file.
+    try testing.expectEqual(null, try airlock.lockHolder(testing.io, tmp.dir, "file/below"));
     try testing.expectError(error.BadPathName, airlock.copyFile(refusing.io(testing.io), tmp.dir, "a?b", tmp.dir, "dst", .{}));
 }
 

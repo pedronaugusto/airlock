@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Breaking
+
+- `lockHolder` (`Lock.heldBy`) fails with `Lock.HeldByError`, the errors of `stat`, where it had those of `std.Io.Dir.access`: a `switch` over the whole set gains their arms. A link at the lock's name is the lock, whatever it leads to, as it is for who takes it.
+
 ### Changed
 
 - Requires Zig 0.17.1 (`minimum_zig_version`).
@@ -14,7 +18,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- A name longer than a name may be is `error.NameTooLong` on Windows from `lockHolder` (`Lock.heldBy`) and for the source of `copyFile`, as from airlock's other calls. It was `error.BadPathName`.
+- A name longer than a name may be is `error.NameTooLong` on Windows from `lockHolder` (`Lock.heldBy`) and for the source of `copyFile`, as from airlock's other calls, and a name with a character Windows has in none is `error.BadPathName` from `lockHolder`.
+- A path longer than any Windows has, 32,767 units, is `error.NameTooLong` there from every call, and so is a link's target longer than a link there holds, 4,091 units.
 - On macOS a `Pending` that `copyFrom` filled with a clone can be written on, as one filled with a copy can: `file` and `writer` gave a file open for reading alone, and the write was `error.NotOpenForWriting`.
 
 ## [0.9.0] - 2026-12-25

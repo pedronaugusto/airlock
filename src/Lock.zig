@@ -324,15 +324,20 @@ pub const Held = struct {
     pid: ?u32,
 };
 
+/// What `heldBy` fails with: the errors of asking what a name is.
+pub const HeldByError = sys.StatPathError;
+
 /// The holder of `<path>.lock` in `dir`, or null when the lock is not held.
 /// git's `read_lock_pid`: `<path>~pid.lock`, `pid <n>`, as pid.zig reads it.
-pub fn heldBy(io: Io, dir: Io.Dir, path: []const u8) (Io.Dir.AccessError || error{NameTooLong})!?Held {
+pub fn heldBy(io: Io, dir: Io.Dir, path: []const u8) HeldByError!?Held {
     var lock_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const lock_name = std.mem.print(&lock_buffer, "{s}.lock", .{path}) catch return error.NameTooLong;
-    dir.access(io, lock_name, .{}) catch |err| switch (err) {
-        error.FileNotFound => return null,
-        else => |e| return sys.stdNamed(e, lock_name),
+    // Not `Dir.access`, which has no error for a name Windows has no file of (Zig 0.17).
+    const taken = sys.exists(io, dir.handle, lock_name) catch |err| switch (err) {
+        error.NotDir => return null,
+        else => |e| return e,
     };
+    if (!taken) return null;
     var pid_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const pid_name = std.mem.print(&pid_buffer, "{s}~pid.lock", .{path}) catch return error.NameTooLong;
     // One byte past git's longest, so a longer file is seen as one and names none.
