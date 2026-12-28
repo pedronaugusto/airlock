@@ -471,13 +471,17 @@ fn openDirFailure(e: posix.E) OpenDirError {
 
 pub const OpenFileError = Io.File.OpenError || error{InputOutput};
 
-/// An existing file opened to be synced: read-only on POSIX, for write on
-/// Windows (a flush needs write access; a read-only file has its attribute
+/// What a file opened by name is for: to be synced, or to be read and
+/// written.
+pub const Access = enum { sync, write };
+
+/// An existing file opened. To be synced it is read-only on POSIX, for write
+/// on Windows (a flush needs write access; a read-only file has its attribute
 /// cleared for the open and put back).
-pub fn openFile(io: Io, dir: Handle, sub_path: []const u8) OpenFileError!Handle {
+pub fn openFile(io: Io, dir: Handle, sub_path: []const u8, access: Access) OpenFileError!Handle {
     if (is_windows) return openFileWindows(io, dir, sub_path, .sync);
     const path = try posixPath(sub_path);
-    const flags: posix.O = .{ .ACCMODE = .RDONLY, .CLOEXEC = true };
+    const flags: posix.O = .{ .ACCMODE = if (access == .write) .RDWR else .RDONLY, .CLOEXEC = true };
     while (true) {
         try io.checkCancel();
         switch (try decide(io, .open_file, sub_path)) {
@@ -486,7 +490,7 @@ pub fn openFile(io: Io, dir: Handle, sub_path: []const u8) OpenFileError!Handle 
                 if (code == .INTR) continue;
                 return openFileFailure(code);
             },
-            .route => |route| return (try dirOf(dir).openFile(route.io, sub_path, .{})).handle,
+            .route => |route| return (try dirOf(dir).openFile(route.io, sub_path, .{ .mode = if (access == .write) .read_write else .read_only })).handle,
         }
         const rc = openatRaw(dir, &path, flags, 0);
         const e = errnoOf(rc);

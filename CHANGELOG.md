@@ -15,6 +15,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - A name longer than a name may be is `error.NameTooLong` on Windows from `lockHolder` (`Lock.heldBy`) and for the source of `copyFile`, as from airlock's other calls. It was `error.BadPathName`.
+- On macOS a `Pending` that `copyFrom` filled with a clone can be written on, as one filled with a copy can: `file` and `writer` gave a file open for reading alone, and the write was `error.NotOpenForWriting`.
 
 ## [0.9.0] - 2026-12-25
 

@@ -380,7 +380,7 @@ pub fn syncPath(io: Io, dir: Io.Dir, sub_path: []const u8, options: SyncOptions)
 /// that just published it, a scanner), so it is retried until `busy` runs
 /// out.
 pub fn openFileSync(io: Io, dir: sys.Handle, sub_path: []const u8, busy: Io.Duration) sys.OpenFileError!sys.Handle {
-    if (!is_windows) return sys.openFile(io, dir, sub_path);
+    if (!is_windows) return sys.openFile(io, dir, sub_path, .sync);
     return openFileFor(io, dir, sub_path, .sync, busy);
 }
 

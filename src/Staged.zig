@@ -675,7 +675,8 @@ pub fn cloneFrom(p: *Staged, io: Io, src: sys.Handle) (sys.CloneError || sys.Ren
     const mode = (try p.tempFile().stat(io)).permissions;
     const from: Io.File = .{ .handle = src, .flags = .{ .nonblocking = false } };
     const others = 0o066; // the group's and everyone's read and write bits
-    if ((try from.stat(io)).permissions.toMode() & others & ~mode.toMode() != 0) return .refused;
+    const source_mode = (try from.stat(io)).permissions;
+    if (source_mode.toMode() & others & ~mode.toMode() != 0) return .refused;
     const prefix = p.tempName()[0 .. p.drawn_prefix orelse assert.never("canClone: a clone on Darwin is of a random temp")];
     var draws: u32 = 0;
     const drawn = while (true) {
@@ -700,7 +701,7 @@ pub fn cloneFrom(p: *Staged, io: Io, src: sys.Handle) (sys.CloneError || sys.Ren
     };
     // The temp's name is the clone's from here; its old handle, the empty
     // file's, goes once the clone's is open.
-    const clone = try sys.openFile(io, p.parent.dir().handle, p.tempName());
+    const clone = try p.openClone(io, source_mode);
     sys.setMode(io, clone, mode) catch |err| {
         sys.release(io, clone);
         return err;
@@ -708,6 +709,20 @@ pub fn cloneFrom(p: *Staged, io: Io, src: sys.Handle) (sys.CloneError || sys.Ren
     p.closeFile(io);
     p.file = .init(.{ .handle = clone, .flags = .{ .nonblocking = false } });
     return .cloned;
+}
+
+/// The clone under the temp's name, to be written like any temp. It has its
+/// source's permissions still, and one its owner may not write is let be
+/// written first.
+fn openClone(p: *Staged, io: Io, source_mode: Io.File.Permissions) (sys.OpenFileError || sys.SetModeError)!sys.Handle {
+    const owner_write = 0o200;
+    const dir = p.parent.dir().handle;
+    if (source_mode.toMode() & owner_write == 0) {
+        const reading = try sys.openFile(io, dir, p.tempName(), .sync);
+        defer sys.release(io, reading);
+        try sys.setMode(io, reading, .fromMode(source_mode.toMode() | owner_write));
+    }
+    return sys.openFile(io, dir, p.tempName(), .write);
 }
 
 fn releaseParent(p: *Staged, io: Io) void {

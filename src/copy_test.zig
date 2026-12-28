@@ -239,6 +239,32 @@ test "a clone of an old file, not yet committed, is no leftover to prune" {
     try expectSame(io, tmp.dir, "src", "dst");
 }
 
+test "a pending filled from a file is written on, a clone as a copy, whatever the file's permissions" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    for ([_]bool{ false, true }) |read_only| for ([_]bool{ true, false }) |clone| {
+        try source(io, tmp.dir, "src", 3000, 9);
+        if (builtin.target.os.tag != .windows) try tmp.dir.setFilePermissions(io, "src", .fromMode(if (read_only) 0o444 else 0o644), .{});
+        {
+            const from = try tmp.dir.openFile(io, "src", .{});
+            defer from.close(io);
+            var p = try airlock.create(io, tmp.dir, "dst", .{ .mode = .{ .exact = .default_file } });
+            defer p.discard(io);
+            const by = try p.copyFrom(io, from, .{ .clone = if (clone) .auto else .never });
+            if (is_darwin) try testing.expectEqual(if (clone) airlock.By.clone else airlock.By.copy, by);
+            try p.file().writePositionalAll(io, "more", 3000);
+            _ = try p.commit(io, .{});
+        }
+        try tmp.dir.deleteFile(io, "src");
+        const bytes = try tmp.dir.readFileAlloc(io, "dst", testing.allocator, .unlimited);
+        defer testing.allocator.free(bytes);
+        try testing.expectEqual(3004, bytes.len);
+        try testing.expectEqualStrings("more", bytes[3000..]);
+        if (builtin.target.os.tag != .windows) try testing.expect((try tmp.dir.statFile(io, "dst", .{})).permissions.toMode() & 0o200 != 0);
+    };
+}
+
 const seam = @import("airlock.testing");
 const Seam = seam.Seam;
 const is_linux = builtin.target.os.tag == .linux;
