@@ -703,15 +703,19 @@ test "names that many threads make, rename, link, open and remove at once fail w
         seed: u64,
         unnamed: *std.atomic.Value(u32),
 
-        const Step = enum { write, create, open, stat, rename, preserve, link, remove, make_dir, remove_dir };
+        const Step = enum { write, create, make, open, stat, rename, preserve, link, remove, make_dir, remove_dir };
+        /// The last one in a directory that comes and goes.
+        const names = [_][]const u8{ "a", "b", "d/f" };
 
         fn run(w: *const @This()) void {
             var prng: std.Random.DefaultPrng = .init(w.seed);
             const random = prng.random();
             for (0..200) |_| {
                 const each = random.enumValue(Step);
-                w.step(each, if (random.boolean()) "a" else "b", if (random.boolean()) "b" else "c") catch |err| if (err == error.Unexpected) {
-                    std.debug.print("{t} has no name for what the system said\n", .{each});
+                const one = names[random.uintLessThan(usize, names.len)];
+                const two = names[random.uintLessThan(usize, names.len)];
+                w.step(each, one, two) catch |err| if (err == error.Unexpected or err == error.BadPathName) {
+                    std.debug.print("{t} of {s} and {s}: {t}\n", .{ each, one, two, err });
                     _ = w.unnamed.fetchAdd(1, .monotonic);
                 };
             }
@@ -723,6 +727,7 @@ test "names that many threads make, rename, link, open and remove at once fail w
             switch (each) {
                 .write => _ = try airlock.writeFile(io, w.dir, one, "x", .{ .commit = .{ .level = .none, .busy_deadline = .zero } }),
                 .create => (try root.createFile(io, .init(one), .{})).close(io),
+                .make => (try airlock.openOrCreate(io, w.dir, one, .{})).close(io),
                 .open => (try root.openFile(io, .init(one), .{})).close(io),
                 .stat => _ = try airlock.stat(io, w.dir, one, .{}),
                 .rename => try airlock.renameUnsynced(io, w.dir, one, w.dir, two, .zero),

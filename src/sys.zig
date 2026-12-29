@@ -118,7 +118,7 @@ fn retrying(io: Io, call: Call, path: ?[]const u8, comptime f: anytype, args: an
     while (true) {
         try io.checkCancel();
         const code: Code = switch (try decide(io, call, path)) {
-            .system => codeOf(f, args),
+            .system => settled(call, f, args),
             .code => |c| c,
             .route => |route| return .{ .route = route },
         };
@@ -132,6 +132,28 @@ fn codeOf(comptime f: anytype, args: anytype) Code {
     const rc = @call(.auto, f, args);
     if (@TypeOf(rc) == Code) return rc;
     return errnoOf(rc);
+}
+
+/// How often a call that makes a name is asked while macOS answers `EINVAL`.
+/// It does so where the name's directory is being removed at that moment. The
+/// next answer is that the directory is not there, unless another came in its
+/// place and is being removed in turn: with threads that do nothing else, a
+/// link by path met that ten times running in some 50,000.
+const most_asked = 32;
+
+/// `codeOf`, asked again as `most_asked` says. An `EINVAL` left after that is
+/// about the call itself: a name the file system cannot hold, or a directory
+/// renamed into itself.
+fn settled(call: Call, comptime f: anytype, args: anytype) Code {
+    var asked: u32 = 1;
+    while (true) : (asked += 1) {
+        const code = codeOf(f, args);
+        if (!is_darwin or code != .INVAL or asked == most_asked) return code;
+        switch (call) {
+            .make_dir, .symlink, .rename, .rename_noreplace, .link, .clone => {},
+            else => return code,
+        }
+    }
 }
 
 /// Execute only the call elsewhere; never read thread-local errno on the
@@ -523,6 +545,8 @@ fn openFileFailure(e: posix.E) OpenFileError {
         .BUSY => error.DeviceBusy,
         .FBIG, .OVERFLOW => error.FileTooBig,
         .AGAIN => error.WouldBlock,
+        // A name the file system cannot hold, as std has it.
+        .INVAL => error.BadPathName,
         else => posix.unexpectedErrno(e),
     };
 }
@@ -538,6 +562,7 @@ pub fn createTemp(io: Io, dir: Handle, name: []const u8, mode: Io.File.Permissio
     var flags: posix.O = .{ .ACCMODE = if (read) .RDWR else .WRONLY, .CLOEXEC = true };
     flags.CREAT = true;
     flags.EXCL = true;
+    var asked: u32 = 1;
     while (true) {
         try io.checkCancel();
         switch (try decide(io, .create_temp, name)) {
@@ -553,6 +578,10 @@ pub fn createTemp(io: Io, dir: Handle, name: []const u8, mode: Io.File.Permissio
         switch (e) {
             .SUCCESS => return @intCast(rc),
             .INTR => continue,
+            // As `settled`.
+            .INVAL => if (is_darwin and asked < most_asked) {
+                asked += 1;
+            } else return openFileFailure(e),
             else => return openFileFailure(e),
         }
     }
@@ -1003,6 +1032,8 @@ pub fn makeDir(io: Io, dir: Handle, name: []const u8, privacy: Privacy) MakeDirE
         .NOTDIR => error.NotDir,
         .ROFS => error.ReadOnlyFileSystem,
         .IO => error.InputOutput,
+        // A name the file system cannot hold, as std has it.
+        .INVAL => error.BadPathName,
         else => posix.unexpectedErrno(e),
     };
 }
@@ -2185,6 +2216,31 @@ fn ntNamed(status: windows.NTSTATUS, path: []const u16) windows.NTSTATUS {
     var components = std.mem.splitScalar(u16, path, '\\');
     while (components.next()) |component| if (component.len > windows.NAME_MAX) return .NAME_TOO_LONG;
     return status;
+}
+
+/// std's `createFile`. On macOS one of two processes that make the same name at
+/// once through a directory's handle can be told `error.FileNotFound`, and one
+/// that makes a name in a directory another is removing `error.BadPathName`.
+/// The first is asked for once more, the second as `most_asked` says, and what
+/// stands is that a directory of the path is not there, or that the name is
+/// not one.
+pub fn stdCreate(io: Io, dir: Io.Dir, sub_path: []const u8, flags: Io.Dir.CreateFileOptions) Io.File.OpenError!Io.File {
+    var missed = false;
+    var asked: u32 = 1;
+    while (true) return dir.createFile(io, sub_path, flags) catch |err| {
+        switch (err) {
+            error.FileNotFound => if (!missed) {
+                missed = true;
+                continue;
+            },
+            error.BadPathName => if (is_darwin and asked < most_asked) {
+                asked += 1;
+                continue;
+            },
+            else => {},
+        }
+        return stdNamed(err, sub_path);
+    };
 }
 
 /// `err`, which std's `Io` gave for `path`, as airlock's own calls tell it: Windows answers a component past the longest a

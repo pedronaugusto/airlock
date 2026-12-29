@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-29
+
 ### Breaking
 
 - `airlock.testing.Call` (`Seam`'s plans, counts and traces) gains `remove_dir`, `set_owner`, `read_link`, `reserve` and `open_beneath`: a `switch` over it gains an arm.
@@ -25,10 +27,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `ResolveOptions.links` (`ResolveLinks`): `inside` follows a link in a directory's place while it stays beneath the root, through at most forty; `refuse`, as before, is the default. On Linux `openat2` opens the directory in one call where the kernel has it.
 - `copyFile` and `Pending.copyFrom` clone on Windows where the volume can (ReFS, a Dev Drive): `Copied.by` is `clone`, and `Clone.always` no longer `error.CloneUnsupported` there. A test on Windows that counts or lists calls has a `clone` more for each copy.
 
+### Changed
+
+- Pins aegis 0.7.0.
+
 ### Fixed
 
 - `makePath` on Windows makes no directory where a link that leads nowhere points: the link is a name that is taken, and the call is `error.FileNotFound`, as on every other system.
 - On Windows a name whose file another process or thread is deleting at that moment is a named error everywhere: `create` (`Pending.create`) is `error.Busy`, `lock` waits for it as for a lock that is held, or is `error.LockHeld`, a rename is tried again within its `busy_deadline`, an open and `hardLink` are `error.FileBusy`, and a removal another came before is `error.FileNotFound`. Each could be `error.Unexpected`.
+- On macOS a name made, linked or renamed into a directory that another process or thread is removing at that moment is `error.FileNotFound`, and `makePath` starts again, as on the other systems. It could be `error.Unexpected`, or `error.BadPathName` from `openOrCreate` and `Root.createFile`.
+- A temp file, a lock or a directory whose name the file system cannot hold is `error.BadPathName`, as std's own calls say it, and no longer `error.Unexpected`.
 - `resolve` on NetBSD answers a link in a directory's place with `error.Escapes`. It was `error.Unexpected`.
 
 ## [0.10.0] - 2026-12-28

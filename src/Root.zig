@@ -117,7 +117,7 @@ fn makeLast(io: Io, dir: Io.Dir, name: []const u8, options: Io.Dir.CreateFileOpt
     }
     var fresh = options;
     fresh.exclusive = true;
-    return dir.createFile(io, name, fresh) catch |err| return sys.stdNamed(err, name);
+    return sys.stdCreate(io, dir, name, fresh);
 }
 
 /// What `createFile` can fail with.

@@ -24,10 +24,9 @@ pub const Error = Io.File.OpenError;
 /// it stays: nothing is truncated, and the call does not say which of the two it
 /// did, since another process may have made it a moment ago.
 ///
-/// On macOS one of two processes that make the same name at once through a
-/// directory's handle can be told `error.FileNotFound`. That answer is asked
-/// for once more, and the second one stands: from then on it means that a
-/// directory of the path is not there.
+/// `error.FileNotFound` says that a directory of the path is not there, never
+/// that another process made the same name at that moment, which macOS answers
+/// alike the first time.
 ///
 /// A file made here is as durable as any new name: `syncDir` of its directory,
 /// after `syncFile`, makes it so.
@@ -40,8 +39,5 @@ pub fn openOrCreate(io: Io, dir: Io.Dir, sub_path: []const u8, options: Options)
         .lock_nonblocking = options.lock_nonblocking,
         .permissions = options.permissions,
     };
-    return dir.createFile(io, sub_path, flags) catch |err| switch (err) {
-        error.FileNotFound => dir.createFile(io, sub_path, flags) catch |again| sys.stdNamed(again, sub_path),
-        else => |e| sys.stdNamed(e, sub_path),
-    };
+    return sys.stdCreate(io, dir, sub_path, flags);
 }
