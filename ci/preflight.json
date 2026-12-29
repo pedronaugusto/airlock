@@ -28,6 +28,18 @@
       "source": "examples/usage.zig",
       "region": "beneath",
       "imports": []
+    },
+    "zig build docs -- seam": {
+      "source": "examples/seam.zig",
+      "region": "seam",
+      "imports": [
+        "seam"
+      ]
+    },
+    "zig build docs -- seam-sim": {
+      "source": "examples/seam.zig",
+      "region": "seam-sim",
+      "imports": []
     }
   }
 }

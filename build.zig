@@ -87,6 +87,18 @@ pub fn dev(b: *std.Build, tools: type) void {
     examples_step.dependOn(&run_quickstart.step);
     check_step.dependOn(&quickstart.step);
 
+    // A project's test of its own code over the seam, built as its build makes it.
+    const seam_example = b.addTest(.{
+        .name = "seam-example",
+        .root_module = b.createModule(.{ .root_source_file = p.path("examples/seam.zig"), .target = target, .optimize = optimize, .imports = &.{
+            .{ .name = "airlock", .module = module },
+            .{ .name = "airlock.testing", .module = seam },
+            .{ .name = "shakedown", .module = shakedown.module("shakedown") },
+        } }),
+    });
+    examples_step.dependOn(&b.addRunArtifact(seam_example).step);
+    check_step.dependOn(&seam_example.step);
+
     b.getInstallStep().dependOn(check_step);
 
     //=====================================================================

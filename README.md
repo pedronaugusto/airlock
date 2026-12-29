@@ -480,23 +480,28 @@ tests.root_module.addImport("airlock.testing", airlock_build.testing(airlock, sh
 tests.root_module.addImport("shakedown", shakedown.module("shakedown"));
 ```
 
+<!-- BEGIN GENERATED zig build docs -- seam -->
 ```zig
 const seam = @import("airlock.testing");
 
 const hooked = try seam.Seam.create(gpa, io, .{ .plan = &.{seam.fail(seam.data_sync, 2, seam.io_error)} });
 defer hooked.destroy();
 try log.write(hooked.io(), record); // the first sync succeeds
-try std.testing.expectError(error.SyncFailed, log.write(hooked.io(), record)); // the second fails
+try std.testing.expectError(error.InputOutput, log.write(hooked.io(), record)); // the second fails
 try std.testing.expectEqual(2, hooked.syncs());
 ```
+<!-- END GENERATED -->
 
 Over a shakedown `Sim`, a seam routes airlock's calls into the simulation:
 through its `Io`, and each sync onto its disk at the strength the platform's
 call has, so a crash keeps what that call would keep:
 
+<!-- BEGIN GENERATED zig build docs -- seam-sim -->
 ```zig
 const hooked = try seam.Seam.create(gpa, sim.io(), .{});
+defer hooked.destroy();
 ```
+<!-- END GENERATED -->
 
 A test that must race something against one step of a publish stands the task
 still there with `Options.gate`: the first call of a kind at a name that ends with
