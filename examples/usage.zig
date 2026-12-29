@@ -64,4 +64,15 @@ pub fn main(init: std.process.Init) !void {
     const spill = try airlock.unnamedFile(io, tmp);
     defer spill.close(io);
     // --- README:temporary ---
+
+    // --- README:beneath ---
+    // A folder whose files are named by somebody else: a request, an archive.
+    // A path that leads outside, by its text or by a link, is error.Escapes.
+    const root: airlock.Root = .of(dir);
+    _ = try root.makePath(io, .init("site/img"), .{});
+    _ = try root.writeFile(io, .init("site/index.html"), "<h1>hello</h1>", .{});
+    if (root.openFile(io, .init("site/../../secret"), .{})) |file| file.close(io) else |err| {
+        std.debug.assert(err == error.Escapes);
+    }
+    // --- README:beneath ---
 }

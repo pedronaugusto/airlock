@@ -71,6 +71,9 @@ pub const Call = enum(u8) {
     make_dir,
     /// A new symbolic link: `symlinkat`.
     symlink,
+    /// Linux: the directory a path names, opened with nothing on the way
+    /// allowed to lead out of the one it starts in: `openat2`.
+    open_beneath,
     /// What a symbolic link says it leads to: `readlinkat`.
     read_link,
     /// A path's whole stat: `statx`, `fstatat`; on Windows the open for

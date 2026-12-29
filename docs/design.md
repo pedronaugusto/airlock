@@ -80,7 +80,7 @@ extractor; `Root` follows those that stay inside, for a program whose tree has l
 - **`..` is refused in a path and read in a target.** In a target it is the ordinary way to say "beside". The walk keeps
   the names of the directories it went through, none of them a link, and goes back by walking to the shorter list from the root,
   since `..` of a directory moved meanwhile is somewhere else. Above the root is outside.
-- **Limits.** Forty links, and 4 KiB each for what is left of their targets and for the names walked, in the call's own frame.
+- **Limits.** Forty links, 4096 directories opened once a link was met, and 4 KiB each for what is left of their targets and for the names walked, in the call's own frame.
 - **On Linux `openat2(RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS)` opens the directory a name is in** in one call. A kernel without it, a sandbox that
   forbids it, a rename that disturbs it and a path it refuses all come to the walk, which says what was wrong.
 - **The last name is opened without following**, after its link was walked, so one put there in between is an error and not

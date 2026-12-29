@@ -927,6 +927,40 @@ fn noFollowFailure(e: posix.E) OpenDirNoFollowError {
     };
 }
 
+/// Linux's `struct open_how`.
+const OpenHow = extern struct { flags: u64, mode: u64, resolve: u64 };
+
+const resolve_no_magiclinks: u64 = 0x02; // RESOLVE_NO_MAGICLINKS
+const resolve_beneath: u64 = 0x08; // RESOLVE_BENEATH
+
+fn openBeneathRaw(dir: posix.fd_t, path: [*:0]const u8, how: *const OpenHow, out: *posix.fd_t) posix.E {
+    const word: usize = @bitCast(@as(isize, dir)); // safe: a descriptor passes to the kernel as a word, its sign extended
+    const path_address = @intFromPtr(path); // safe: the kernel reads the path through its address
+    const how_address = @intFromPtr(how); // safe: the kernel reads the struct through its address
+    const rc = linux.syscall4(.openat2, word, path_address, how_address, @sizeOf(OpenHow));
+    const e = linux.errno(rc);
+    if (e == .SUCCESS) out.* = @intCast(rc); // safe: a call that succeeded returns a descriptor
+    return e;
+}
+
+/// Linux: the directory `sub_path` names, opened as `openDir` opens it, with links
+/// followed and none of them, nor a `..` in one, leading out of `dir`. Null for any
+/// answer but a directory: a kernel before 5.6 does not have the call, a sandbox may
+/// refuse it, a rename beside it can disturb it, and a path that leaves says no more
+/// than that. The caller then walks, and says why.
+pub fn openBeneath(io: Io, dir: Handle, sub_path: []const u8) Io.Cancelable!?Handle {
+    if (!is_linux) return null;
+    const path = posixPath(sub_path) catch return null;
+    const flags: posix.O = .{ .ACCMODE = .RDONLY, .CLOEXEC = true, .DIRECTORY = true };
+    const bits: u32 = @bitCast(flags); // safe: the open flags are the kernel's 32 bits
+    const how: OpenHow = .{ .flags = bits, .mode = 0, .resolve = resolve_beneath | resolve_no_magiclinks };
+    var handle: posix.fd_t = undefined;
+    return switch (try retrying(io, .open_beneath, sub_path, openBeneathRaw, .{ dir, &path, &how, &handle })) {
+        .code => |c| if (c == .SUCCESS) handle else null,
+        .route => null,
+    };
+}
+
 pub const MakeDirError = Io.Dir.CreateDirError || error{InputOutput};
 
 fn mkdiratRaw(dir: posix.fd_t, path: [*:0]const u8, mode: posix.mode_t) if (is_linux) usize else c_int {

@@ -10,6 +10,7 @@ test {
     _ = @import("owner_test.zig");
     _ = @import("links_test.zig");
     _ = @import("lock_test.zig");
+    _ = @import("root_test.zig");
     _ = @import("copy_test.zig");
     _ = @import("batch_test.zig");
     _ = @import("batch_darwin_test.zig");

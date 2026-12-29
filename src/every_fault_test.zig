@@ -25,7 +25,7 @@ const is_darwin = os.isDarwin();
 const is_tested_os = is_linux or is_darwin or is_windows;
 
 /// The operation a fault case runs.
-pub const Kind = enum { replace, create_new, keep_existing, ordered, sync_file, sync_mapped, rename, rename_preserve, remove, batch, batch_two_dirs, sym_link, make_path, copy, lock, closed_lock_committed, closed_lock_released, temp_dir, temp_file, replace_owned, replace_linked };
+pub const Kind = enum { replace, create_new, keep_existing, ordered, sync_file, sync_mapped, rename, rename_preserve, remove, batch, batch_two_dirs, sym_link, make_path, copy, lock, closed_lock_committed, closed_lock_released, temp_dir, temp_file, replace_owned, replace_linked, root_write };
 
 /// The error classes tried at each of airlock's calls: a refusal where the
 /// call has one, a failure, a full disk, an interruption, a cancel, and on
@@ -98,7 +98,7 @@ pub const Operation = struct {
             for (s.dests()) |d| try s.scratch.write(d, "old");
         }
         if (s.kind == .rename or s.kind == .rename_preserve or s.kind == .copy) try s.scratch.write("src", "new");
-        if (s.kind == .sym_link or s.kind == .replace_linked) {
+        if (s.kind == .sym_link or s.kind == .replace_linked or s.kind == .root_write) {
             // "a" is a link to "old-target"; the run points it at
             // "new-target". Reading through it says which.
             try s.scratch.dir().deleteFile(testing.io, "a");
@@ -171,6 +171,10 @@ pub const Operation = struct {
             .replace_linked => {
                 var buffer: [Io.Dir.max_path_bytes]u8 = undefined;
                 s.reached = (try airlock.writeFile(io, dir, "a", "new", .{ .create = .{ .links = .{ .follow = &buffer } } })).reached;
+            },
+            .root_write => {
+                const root: airlock.Root = .of(dir);
+                s.reached = (try root.writeFile(io, .init("a"), "new", .{ .create = .{ .links = .{ .follow = &.{} } } })).reached;
             },
             .temp_dir => try fillTempDir(io, dir),
             .temp_file => {
@@ -425,6 +429,11 @@ test "every fault: a symbolic link swap" {
 test "every fault: a replace of what a symbolic link leads to" {
     if (is_windows) return error.SkipZigTest;
     try everyFault(.replace_linked);
+}
+
+test "every fault: a replace beneath a root, through a link" {
+    if (is_windows) return error.SkipZigTest;
+    try everyFault(.root_write);
 }
 
 test "every fault: copyFile" {

@@ -22,7 +22,7 @@ const os = builtin.target.os.tag;
 const is_tested_os = os == .linux or os.isDarwin() or os == .windows;
 
 /// The operation a crash case runs.
-pub const Kind = enum { replace, create_new, keep_existing, ordered, sync_file, rename, rename_preserve, remove, batch, batch_two_dirs, copy_batch, sym_link, make_path, make_path_again, copy, clone, lock, closed_locks, temp_dir, replace_owned, replace_linked };
+pub const Kind = enum { replace, create_new, keep_existing, ordered, sync_file, rename, rename_preserve, remove, batch, batch_two_dirs, copy_batch, sym_link, make_path, make_path_again, copy, clone, lock, closed_locks, temp_dir, replace_owned, replace_linked, root_write, root_make_path };
 
 /// The simulated disk's names, as this platform's file systems compare them.
 const names: @FieldType(shakedown.Sim.Fs.Options, "names") = if (os.isDarwin()) .darwin else if (os == .windows) .windows else .posix;
@@ -65,7 +65,7 @@ pub const Operation = struct {
         s.h = try Seam.create(sim.allocator(), sim.io(), .{ .plan = s.plan, .trace = .off });
         s.reached = .none;
         s.returned = false;
-        s.ready = s.kind != .sym_link and s.kind != .replace_linked and s.kind != .replace_owned;
+        s.ready = s.kind != .sym_link and s.kind != .replace_linked and s.kind != .root_write and s.kind != .replace_owned;
     }
 
     pub fn tearDown(s: *Operation) void {
@@ -77,7 +77,7 @@ pub const Operation = struct {
         _ = base;
         const io = s.h.?.io();
         const dir = Io.Dir.cwd();
-        if (s.kind == .sym_link or s.kind == .replace_linked) {
+        if (s.kind == .sym_link or s.kind == .replace_linked or s.kind == .root_write) {
             // "a" is a link to "old-target"; the run points it at
             // "new-target". Reading through it says which. Set up durably,
             // so a crash after it finds both targets whole.
@@ -111,6 +111,14 @@ pub const Operation = struct {
             .replace_linked => {
                 var buffer: [64]u8 = undefined;
                 s.reached = (try airlock.writeFile(io, dir, "a", "new", .{ .create = .{ .links = .{ .follow = &buffer } }, .commit = commit })).reached;
+            },
+            .root_write => {
+                const root: airlock.Root = .of(dir);
+                s.reached = (try root.writeFile(io, .init("a"), "new", .{ .create = .{ .links = .{ .follow = &.{} } }, .commit = commit })).reached;
+            },
+            .root_make_path => {
+                const root: airlock.Root = .of(dir);
+                s.reached = (try root.makePath(io, .init("sub/x/y"), .{ .sync = .{ .barrier = s.barrier } })).reached;
             },
             .replace_owned => {
                 const done = try airlock.writeFile(io, dir, "a", "new", .{ .create = .{ .owner = .keep }, .commit = .{ .level = .full, .barrier = s.barrier } });
@@ -237,7 +245,7 @@ pub const Operation = struct {
             .sync_file => if (durable) try expectContents(io, "a", "new"),
             .temp_dir => try expectContents(io, "a", "old"),
             .remove => if (durable) try testing.expectError(error.FileNotFound, cwd.statFile(io, "a", .{})),
-            .make_path => if (durable) (try cwd.openDir(io, "sub/x/y", .{})).close(io),
+            .make_path, .root_make_path => if (durable) (try cwd.openDir(io, "sub/x/y", .{})).close(io),
             .make_path_again => if (durable) (try cwd.openDir(io, "x/y/z", .{})).close(io),
             else => {
                 var news: [3]bool = @splat(false);
@@ -409,6 +417,12 @@ test "every crash: a symbolic link swap" {
 test "every crash: a replace of what a symbolic link leads to" {
     if (os == .windows) return error.SkipZigTest;
     try crashes(.replace_linked);
+}
+
+test "every crash: a replace and a new path beneath a root" {
+    if (os == .windows) return error.SkipZigTest;
+    try crashes(.root_write);
+    try crashes(.root_make_path);
 }
 
 test "every crash: copyFile, the bytes copied" {

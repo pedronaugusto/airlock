@@ -10,6 +10,7 @@
 const level = @import("level.zig");
 const platform = @import("platform.zig");
 const names = @import("names.zig");
+const beneath = @import("beneath.zig");
 
 /// An application-supplied executor for raw blocking syncs.
 pub const Blocking = @import("Blocking.zig");
@@ -118,12 +119,17 @@ pub const Made = names.Made;
 /// Creates the missing directories of a path and syncs each new entry.
 pub const makePath = names.makePath;
 /// A path from untrusted input resolved beneath a root directory: no `..`,
-/// no absolute path, no link entered on the way.
-pub const resolve = names.resolve;
-pub const Resolved = names.Resolved;
-pub const ResolveOptions = names.ResolveOptions;
-pub const ResolveError = names.ResolveError;
-pub const Refusal = names.Refusal;
+/// no absolute path, no link entered on the way, or none that leads out.
+pub const resolve = beneath.resolve;
+pub const Resolved = beneath.Resolved;
+pub const ResolveOptions = beneath.ResolveOptions;
+pub const ResolveError = beneath.ResolveError;
+/// Whether `resolve` refuses a link or follows it beneath the root.
+pub const ResolveLinks = beneath.Links;
+pub const Refusal = beneath.Refusal;
+/// A folder whose files are reached by paths from untrusted input, none of
+/// which leads outside it.
+pub const Root = @import("Root.zig");
 /// Why a path escapes its root (`Refusal.why`).
 pub const Escape = @import("paths.zig").Escape;
 /// Whether a path escapes by its text alone, with no file system asked.
@@ -225,6 +231,8 @@ test {
     _ = level;
     _ = platform;
     _ = names;
+    _ = beneath;
+    _ = Root;
     _ = Pending;
     _ = Batch;
     _ = Lock;

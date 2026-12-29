@@ -195,6 +195,42 @@ fn escapesBy(comptime rules: Rules, path: []const u8) ?Escaped {
     return null;
 }
 
+/// Whether `target`, what a link in an untrusted tree says, leads out by its
+/// text alone, whatever directory the link is in: it is absolute or empty, or
+/// a component is one no name beneath a directory may be. A `..` is not: where
+/// it leads is the walk's to know. Pure.
+pub fn targetEscapes(target: []const u8) bool {
+    return targetEscapesBy(host, target);
+}
+
+fn targetEscapesBy(comptime rules: Rules, target: []const u8) bool {
+    if (target.len == 0 or separates(rules, target[0])) return true;
+    if (std.mem.findScalar(u8, target, 0) != null) return true;
+    if (rules == .posix) return false;
+    var components = std.mem.splitAny(u8, target, "/\\");
+    while (components.next()) |name| {
+        if (name.len == 0 or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
+        if (windowsEscape(name) != null) return true;
+    }
+    return false;
+}
+
+test "a link's target leads out by a root, a NUL or, on Windows, a name that is no name, and never by its `..`" {
+    const T = std.testing;
+    inline for (.{ Rules.posix, Rules.windows }) |rules| {
+        for ([_][]const u8{ "a", "../a/..", ".", "a//b/", "..." }) |target| {
+            // Windows strips the last one's dots.
+            const stripped = rules == .windows and std.mem.eql(u8, target, "...");
+            try T.expectEqual(stripped, targetEscapesBy(rules, target));
+        }
+        for ([_][]const u8{ "", "/", "/a", "a/b\x00" }) |target| try T.expect(targetEscapesBy(rules, target));
+    }
+    for ([_][]const u8{ "C:\\x", "C:x", "\\x", "\\\\server\\share", "a\\b:s", "../nul", "a. /b" }) |target| {
+        try T.expect(targetEscapesBy(.windows, target));
+        try T.expectEqual(false, targetEscapesBy(.posix, target));
+    }
+}
+
 fn windowsEscape(name: []const u8) ?Escape {
     if (std.mem.findScalar(u8, name, ':') != null) return .colon;
     const last = name[name.len - 1];

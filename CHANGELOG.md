@@ -8,7 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
-- `airlock.testing.Call` (`Seam`'s plans, counts and traces) gains `remove_dir`, `set_owner`, `read_link` and `reserve`: a `switch` over it gains an arm.
+- `airlock.testing.Call` (`Seam`'s plans, counts and traces) gains `remove_dir`, `set_owner`, `read_link`, `reserve` and `open_beneath`: a `switch` over it gains an arm.
 - `CreateError` (`Pending.CreateError`), and with it what `create`, `Pending.create`, `writeFile` (`WriteFileError`), `writeFileOrRefuse` (`WriteFileOrRefuseError`), `copyFile` (`CopyError`) and `lock` (`Lock.take`, `Lock.Error`, `LockError`) fail with, gains `error.OwnerNotKept`, which only `Owner.keep` meets: a `switch` over the whole set gains an arm.
 
 ### Added
@@ -20,6 +20,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `CreateOptions.links` and `CopyOptions.links` (`Links`): `follow` replaces what a symbolic link at the destination leads to, through at most forty links, with its temp and its directory sync beside the target, and the links stay; a target that is not there is made. The caller's buffer holds the target's path until the pending ends. `replace`, as before, is the default.
 - `Volume.space(io, dir)` (`Volume.Space`, `Volume.SpaceError`): the size of the volume a directory is on, in bytes, what is `free` on it for anyone, and what is `available` to the user who asks: without root's reserve, and on Windows within the user's quota. `airlock.testing`'s `Options.space` gives a test's answer; without it a simulated disk's is `error.SpaceUnknown`.
 - `reserve(io, file, len)` (`ReserveError`): takes room on the volume for the first `len` bytes of an open file, by Linux's `fallocate`, macOS's `F_PREALLOCATE` or Windows' allocation size, with its length and contents unchanged. A volume without the room is `error.NoSpaceLeft` before anything is written, and a file system that reserves nothing `error.ReserveUnsupported`.
+- `Root`: a folder's interface by paths from untrusted input, none of which leads outside it: `openFile`, `createFile`, `openDir`, `makePath`, `stat`, `readLink`, `writeFile`, `symLink`, `hardLink`, `rename`, `renamePreserve`, `remove`, `removeDir`, `removeTree` and `setTimes`. A link inside is followed where the call opens what it leads to; one that leads out, an absolute target included, is `error.Escapes`.
+- `ResolveOptions.links` (`ResolveLinks`): `inside` follows a link in a directory's place while it stays beneath the root, through at most forty; `refuse`, as before, is the default. On Linux `openat2` opens the directory in one call where the kernel has it.
 
 ## [0.10.0] - 2026-12-28
 

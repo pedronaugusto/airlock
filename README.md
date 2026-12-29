@@ -244,7 +244,27 @@ earlier member of the same archive) is never entered, wherever it points, and
 nothing can be swapped in between the check and the use. It hands back the
 directory the last component is named in and that name, for the caller to
 create, open or rename there; with `create`, the missing directories are made
-and synced on the way, as `makePath` makes them.
+and synced on the way, as `makePath` makes them. A program whose tree has links
+of its own asks for `links = .inside`: one that stays beneath the root is then
+followed, by the same rules, and one that leads out still refused.
+
+`Root` is a folder's whole interface by such paths: open, create, list, stat,
+write, rename, link and remove, with links inside it followed where the call opens
+what they lead to. On Linux the kernel holds the path beneath the folder
+(`openat2`) where it can.
+
+<!-- BEGIN GENERATED zig build docs -- beneath -->
+```zig
+// A folder whose files are named by somebody else: a request, an archive.
+// A path that leads outside, by its text or by a link, is error.Escapes.
+const root: airlock.Root = .of(dir);
+_ = try root.makePath(io, .init("site/img"), .{});
+_ = try root.writeFile(io, .init("site/index.html"), "<h1>hello</h1>", .{});
+if (root.openFile(io, .init("site/../../secret"), .{})) |file| file.close(io) else |err| {
+    std.debug.assert(err == error.Escapes);
+}
+```
+<!-- END GENERATED -->
 
 `escapes` answers the first half alone, from a path's text, by the host's
 rules, and says which component leaves and why. `windowsEscapes` answers it by
