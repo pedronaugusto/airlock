@@ -39,6 +39,55 @@ as it makes the clone (measured on APFS, macOS 27.2: within the call, whatever
 the source's), so the clone is young under its temporary name too, and the
 rename and the mode set it again.
 
+Windows clones on ReFS (`FSCTL_DUPLICATE_EXTENTS_TO_FILE`), into the temp's own
+handle as Linux does. The volume is asked first whether it counts references to
+blocks. The temp is given the source's integrity setting and its sparseness, which
+the request wants equal, and its length; the blocks follow in pieces under 4 GiB, so a
+source written meanwhile can be cloned from two moments. Whatever stops it, the temp
+is emptied again and the bytes are copied, and a temp that cannot be emptied is an
+error, since a copy into it would keep the old length.
+
+## Temporary folders and files
+
+`TempDir` and `TempFile` are for what is thrown away; a file that will get a name is a `Pending`, which is written
+beside that name. Both take the directory they are made in, since only the program knows its environment
+(`TempDir.systemPath` reads it as the system does).
+
+- **The name is drawn from outside the process** (`Io.randomSecure`), and no entropy is an error: in a directory
+  others write to, a name that can be foreseen can be taken first. The create is exclusive, so a taken one is drawn
+  again. A `Pending`'s temp keeps `Io.random`, which cannot fail: it lies beside its destination.
+- **Private from the create on.** Mode 0700 or 0600, or on Windows a protected access list given to the call that
+  creates it: the owner, the system and its administrators, inherited by what is made inside. Set afterwards, either
+  leaves a moment in which another opens it. `OWNER RIGHTS` names the user, so the list is a constant and no token is
+  asked.
+- **A tree is removed by handles, two directories deep.** An entry is removed by its name in an open directory, and a
+  directory is opened without following a link, so a link in the tree is removed and never entered. What is found a
+  level down and not empty is renamed up into the folder being removed and is met there on the next pass. A tree of any depth so
+  takes two open directories and two listings, no memory, and one rename for each directory below the first level.
+- **Nothing is promised about a crash.** A folder may be left, whole or in part, and nothing in it says whether it is
+  still in use, so there is no prune for folders. A named file left has a random temp's name, which `pruneTemps` takes; an
+  unnamed one has lost its name before the call returns, and the system frees it.
+
+## Beneath a root
+
+`resolve` is the one way to a name beneath a root, and `Root` is that and airlock's or std's own call on the name in the
+directory it gives: a folder's whole interface without a second set of rules. It refuses links by default, for an
+extractor; `Root` follows those that stay inside, for a program whose tree has links of its own.
+
+- **A link is walked, not asked about.** Each directory is opened from the one before, without following. Where that meets
+  a link, its target's names take the link's place in the walk and are held to the same rules. An absolute target leaves,
+  even one that names a place inside: where the root lies is not the walk's to know.
+- **`..` is refused in a path and read in a target.** In a target it is the ordinary way to say "beside". The walk keeps
+  the names of the directories it went through, none of them a link, and goes back by walking to the shorter list from the root,
+  since `..` of a directory moved meanwhile is somewhere else. Above the root is outside.
+- **Limits.** Forty links, and 4 KiB each for what is left of their targets and for the names walked, in the call's own frame.
+- **On Linux `openat2(RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS)` opens the directory a name is in** in one call. A kernel without it, a sandbox that
+  forbids it, a rename that disturbs it and a path it refuses all come to the walk, which says what was wrong.
+- **The last name is opened without following**, after its link was walked, so one put there in between is an error and not
+  a way out. A file that may be there or not is opened, else created exclusively, and again a few times: a plain create follows
+  a link on every system.
+- A directory moved out of the root while a call is in it is not noticed, as nowhere.
+
 ## aegis types, contracts and the sites kept raw
 
 airlock takes a type from aegis where the type catches a mistake.
@@ -220,6 +269,21 @@ refusal records, without fabricated latencies.
   refusal codes: its POSIX sync treats `EINVAL`, `EBADF` and `EROFS` as bugs, and its Windows sync turns every
   unlisted status into `Unexpected`. std's `File.sync` and `createFileAtomic` are never used for durability, and
   preflight's durability rules hold every family package to that: one door.
+- **An owner is kept by choice, and before the permissions.** A process that may not give files away is the ordinary case,
+  and a call that fails there or a silent half would each be wrong for somebody: `keep` fails with nothing changed,
+  `keep_if_allowed` keeps what it can. The temp is made for its owner alone, given away, and only then given its
+  permissions: the group's bits are for the group the file will have, and a change of owner clears the set-id bits. Where the
+  group could not be kept, an inherited mode gives it no more than everyone has. Owner and permissions are metadata, durable at `full`.
+- **Writing through a link is a path worked out first.** `CreateOptions.links` asks for a buffer, and the target's path goes there as if the
+  caller had named it: the temp, the directory sync, a batch and a retry then know nothing of links.
+- **A file that several processes open or make** (`openOrCreate`) is created plainly and, on `FileNotFound`, once more: on
+  macOS one of two processes that create a name at once through a directory's handle can be told that, and the
+  file is there when it asks again. The second answer stands. It never truncates and is not exclusive, since for both the other
+  process matters.
+- **Free space is three numbers**, because `free` and what this user may write differ (a reserve for root, a quota on Windows).
+  A quota on POSIX is in neither: the call does not say it.
+- **A reservation is the system's or none.** `reserve` never writes zeros in its place, which would cost the write it is to spare; a
+  file system without one is `unsupported`. The file's length stays: what is reserved is not contents.
 - **Not used:** `O_TMPFILE` (it saves no call, needs `/proc` or a capability, cannot replace a name, and btrfs
   needs another flush after `linkat`) and `syncfs` (it flushes other processes' data and reports errors only
   since Linux 5.8).
@@ -233,7 +297,7 @@ refusal records, without fabricated latencies.
 
 Lock leases refreshed by mtime (they break locks on a timer); write-ahead logs, group commit and record framing
 (airlock syncs, it does not decide when); persistent file identity across remounts; a copy-on-write clone on its
-own (it is a durable copy's fast path, never unsynced); preserving xattrs, ACLs and owner on replace
+own (it is a durable copy's fast path, never unsynced); preserving xattrs and ACLs on replace, or an owner on Windows
 (`ReplaceFileW` is not atomic); mapping files (std maps them; airlock makes a mapped range durable).
 
 Not yet verified against a primary source: what APFS does with `F_BARRIERFSYNC` on a third-party drive without
