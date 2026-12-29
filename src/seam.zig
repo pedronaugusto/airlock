@@ -21,6 +21,8 @@ pub const Call = enum(u8) {
     create_temp,
     /// Permissions set on the open temp (`fchmod`; the read-only attribute on Windows).
     set_mode,
+    /// Owner and group set on the open temp (`fchown`). POSIX only.
+    set_owner,
     /// Linux `sync_file_range(WRITE)` from `Pending.writer`.
     writeback,
     /// `close` of a handle airlock opened. Never retried.

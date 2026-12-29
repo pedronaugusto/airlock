@@ -7,6 +7,7 @@ test {
     _ = @import("sync_test.zig");
     _ = @import("blocking_test.zig");
     _ = @import("pending_test.zig");
+    _ = @import("owner_test.zig");
     _ = @import("lock_test.zig");
     _ = @import("copy_test.zig");
     _ = @import("batch_test.zig");

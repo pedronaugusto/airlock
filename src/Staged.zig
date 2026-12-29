@@ -59,6 +59,8 @@ file_reached: Reached = .none,
 /// What the temp is known again by, once `close` let go of its descriptor and
 /// its directory: `reopen` and `findToRemove` ask its name for it.
 closed: ?sys.Mark = null,
+/// The owner and group the temp was given, for a clone that takes its place.
+given: ?Given = null,
 /// `CreateOptions.writeback_bytes`, for the writer.
 writeback_bytes: u32 = 0,
 /// The writer `writer` hands out, once it has: from then on the staged
@@ -142,9 +144,33 @@ pub const Mode = union(enum) {
     exact: Io.File.Permissions,
 };
 
+/// Whose a file that replaces another is. Where there is none to replace, and
+/// for one written in place, it is the process's whatever is asked.
+pub const Owner = enum {
+    /// The process's own, with the group the system gives a new file.
+    process,
+    /// The owner and the group of the file it replaces, or the create is
+    /// `error.OwnerNotKept` with nothing changed: only a privileged process
+    /// may give a file to another user. On Windows, where the owner is part
+    /// of the file's access list, that is always the answer.
+    keep,
+    /// As much of them as this process may give: both, else the group alone,
+    /// else neither. Permissions taken from the replaced file (`Mode.inherit`)
+    /// then lose what they would give to others than they gave it to: without
+    /// its group, the group's bits everyone does not have too, and without
+    /// its owner the set-id bits.
+    keep_if_allowed,
+};
+
+/// The owner and group a temp was given; null for one that stayed.
+const Given = struct { uid: ?u32, gid: ?u32 };
+
 pub const CreateOptions = struct {
     temp: Temp = .{ .random = "." },
     mode: Mode = .inherit,
+    /// Whose the file is. Like its permissions, the owner is metadata: a
+    /// commit at `Level.full` makes it durable.
+    owner: Owner = .process,
     /// Open the temp for reading as well.
     read: bool = false,
     /// 64-bit Linux only: start writeback (`sync_file_range`) every this
@@ -164,6 +190,9 @@ pub const CreateError = sys.OpenFileError || sys.SetModeError || sys.StatPathErr
     /// Windows: the exact name lingers while another process holds the
     /// file it named, deleted.
     Busy,
+    /// `Owner.keep`, and this process may not give the file the owner and
+    /// group of the one it replaces.
+    OwnerNotKept,
 };
 
 /// How many random names a create draws before it believes the filesystem
@@ -187,20 +216,65 @@ pub fn create(io: Io, dir: Io.Dir, dest_sub_path: []const u8, options: CreateOpt
         .diagnostics = options.diagnostics,
     };
     errdefer p.parent.close(io);
+    // An exclusive create in place has no file to inherit from.
+    const asks = options.temp != .in_place and (options.mode == .inherit or options.owner != .process);
+    const replaced: ?sys.Full = if (asks) try p.destination(io) else null;
     // Known before the create, so the temp is open to no more than the file
     // it will be at any time.
     const mode: ?Io.File.Permissions = switch (options.mode) {
         .default => null,
         .exact => |perm| perm,
-        // An exclusive create in place has no file to inherit from.
-        .inherit => if (options.temp == .in_place) null else try p.destinationMode(io),
+        .inherit => if (replaced) |stat| stat.permissions else null,
     };
-    p.file = .init(.{ .handle = try p.createTemp(io, options, mode orelse .default_file), .flags = .{ .nonblocking = false } });
-    errdefer p.removeTemp(io);
-    // The create applied the umask; this does not.
-    if (mode) |perm| try sys.setMode(io, p.tempFile().handle, perm);
+    if (is_windows or options.owner == .process or replaced == null) {
+        if (is_windows and options.owner == .keep and replaced != null) return error.OwnerNotKept;
+        p.file = .init(.{ .handle = try p.createTemp(io, options, mode orelse .default_file), .flags = .{ .nonblocking = false } });
+        errdefer p.removeTemp(io);
+        // The create applied the umask; this does not.
+        if (mode) |perm| try sys.setMode(io, p.tempFile().handle, perm);
+    } else {
+        // Its owner's alone until it has the group its permissions are for.
+        const first: Io.File.Permissions = if (mode) |perm| .fromMode(perm.toMode() & 0o700) else .default_file;
+        p.file = .init(.{ .handle = try p.createTemp(io, options, first), .flags = .{ .nonblocking = false } });
+        errdefer p.removeTemp(io);
+        const given = try p.giveOwner(io, options.owner, replaced.?);
+        if (mode) |perm| try sys.setMode(io, p.tempFile().handle, if (options.mode == .inherit) granted(perm, given) else perm);
+    }
     // Its owners bound to `p` as the create used them.
     return p.move();
+}
+
+/// Gives the open temp the owner and group of the file it replaces, or what
+/// `owner` lets it do without.
+fn giveOwner(p: *Staged, io: Io, owner: Owner, replaced: sys.Full) CreateError!Given {
+    const handle = p.tempFile().handle;
+    var given: Given = .{ .uid = replaced.uid, .gid = replaced.gid };
+    sys.setOwner(io, handle, given.uid, given.gid) catch |err| switch (err) {
+        error.Refused => {
+            if (owner == .keep) return error.OwnerNotKept;
+            given.uid = null;
+            sys.setOwner(io, handle, null, given.gid) catch |again| switch (again) {
+                error.Refused => given.gid = null,
+                else => |e| return e,
+            };
+        },
+        else => |e| return e,
+    };
+    p.given = given;
+    return given;
+}
+
+/// `inherited`, cut to what it gave to the same user and group.
+fn granted(inherited: Io.File.Permissions, given: Given) Io.File.Permissions {
+    var bits = inherited.toMode();
+    if (given.uid == null or given.gid == null) bits &= ~@as(@TypeOf(bits), 0o6000);
+    if (given.gid == null) bits = groupAsOthers(bits);
+    return .fromMode(bits);
+}
+
+/// `bits` with nothing for the group that everyone does not have.
+fn groupAsOthers(bits: std.posix.mode_t) std.posix.mode_t {
+    return bits & (~@as(std.posix.mode_t, 0o070) | ((bits & 0o007) << 3));
 }
 
 /// The staged file at its new address. Its owners bind where they are
@@ -223,6 +297,7 @@ pub fn move(p: *Staged) Staged {
         .state = p.state,
         .file_reached = p.file_reached,
         .closed = p.closed,
+        .given = p.given,
         .writeback_bytes = p.writeback_bytes,
         .writer_state = null,
         .diagnostics = p.diagnostics,
@@ -347,13 +422,12 @@ pub fn isRandomName(name: []const u8, prefix: []const u8) bool {
     return true;
 }
 
-/// The permissions of the file at the destination, or null if there is none.
-fn destinationMode(p: *Staged, io: Io) CreateError!?Io.File.Permissions {
-    const stat = sys.statPath(io, p.parent.dir().handle, p.baseName(), true) catch |err| switch (err) {
-        error.FileNotFound => return null,
-        else => |e| return e,
+/// The stat of the file at the destination, or null if there is none.
+fn destination(p: *Staged, io: Io) CreateError!?sys.Full {
+    return sys.statPath(io, p.parent.dir().handle, p.baseName(), true) catch |err| switch (err) {
+        error.FileNotFound => null,
+        else => |e| e,
     };
-    return stat.permissions;
 }
 
 /// The temp's name in the destination's directory.
@@ -677,9 +751,9 @@ pub fn canClone(p: *const Staged) bool {
 /// the temp's own descriptor. Darwin clones under a new random name beside
 /// it (`fclonefileat` makes its own file, with the source's permissions),
 /// renames the clone over the empty temp, which keeps its name, and gives
-/// it the temp's permissions. A source that others than its owner may read
-/// or write where they may not the temp is refused there, since the clone
-/// has its permissions until then. A refusal changes nothing; a failure
+/// it the temp's owner and permissions. A source that others than its owner
+/// may read or write where they may not the temp is refused there, since the
+/// clone has its permissions until then. A refusal changes nothing; a failure
 /// leaves the temp a temp, for `discard` to remove.
 pub fn cloneFrom(p: *Staged, io: Io, src: sys.Handle) (sys.CloneError || sys.RenameError || sys.SetModeError || Io.File.StatError)!sys.Cloned {
     assert.invariant(p.state == .open and p.writer_state == null and p.canClone(), "Staged.cloneFrom: the temp is open, unwritten and can be a clone");
@@ -688,7 +762,9 @@ pub fn cloneFrom(p: *Staged, io: Io, src: sys.Handle) (sys.CloneError || sys.Ren
     const from: Io.File = .{ .handle = src, .flags = .{ .nonblocking = false } };
     const others = 0o066; // the group's and everyone's read and write bits
     const source_mode = (try from.stat(io)).permissions;
-    if (source_mode.toMode() & others & ~mode.toMode() != 0) return .refused;
+    // The clone has the process's group until it is given the temp's.
+    const open_to = if (p.given == null) mode.toMode() else groupAsOthers(mode.toMode());
+    if (source_mode.toMode() & others & ~open_to != 0) return .refused;
     const prefix = p.tempName()[0 .. p.drawn_prefix orelse assert.never("canClone: a clone on Darwin is of a random temp")];
     var draws: u32 = 0;
     const drawn = while (true) {
@@ -714,7 +790,7 @@ pub fn cloneFrom(p: *Staged, io: Io, src: sys.Handle) (sys.CloneError || sys.Ren
     // The temp's name is the clone's from here; its old handle, the empty
     // file's, goes once the clone's is open.
     const clone = try p.openClone(io, source_mode);
-    sys.setMode(io, clone, mode) catch |err| {
+    p.dressClone(io, clone, mode) catch |err| {
         sys.release(io, clone);
         return err;
     };
@@ -735,6 +811,18 @@ fn openClone(p: *Staged, io: Io, source_mode: Io.File.Permissions) (sys.OpenFile
         try sys.setMode(io, reading, .fromMode(source_mode.toMode() | owner_write));
     }
     return sys.openFile(io, dir, p.tempName(), .write);
+}
+
+/// Gives the clone the owner and permissions of the temp it takes the place of.
+fn dressClone(p: *Staged, io: Io, clone: sys.Handle, mode: Io.File.Permissions) sys.SetModeError!void {
+    if (p.given) |given| if (given.uid != null or given.gid != null) {
+        sys.setOwner(io, clone, given.uid, given.gid) catch |err| return switch (err) {
+            // The temp was given them a moment ago.
+            error.Refused => error.PermissionDenied,
+            else => |e| e,
+        };
+    };
+    return sys.setMode(io, clone, mode);
 }
 
 fn releaseParent(p: *Staged, io: Io) void {
@@ -1023,6 +1111,21 @@ pub fn renameSynced(p: *Staged, io: Io, publish: Publish, busy: Io.Duration) Com
             };
             return false;
         },
+    }
+}
+
+test "permissions kept without their group or owner give nobody more than they gave" {
+    if (is_windows) return error.SkipZigTest;
+    const Case = struct { had: std.posix.mode_t, uid: ?u32, gid: ?u32, gives: std.posix.mode_t };
+    for ([_]Case{
+        .{ .had = 0o6755, .uid = 1, .gid = 1, .gives = 0o6755 },
+        .{ .had = 0o6775, .uid = null, .gid = 1, .gives = 0o775 },
+        .{ .had = 0o660, .uid = null, .gid = null, .gives = 0o600 },
+        .{ .had = 0o2664, .uid = null, .gid = null, .gives = 0o644 },
+        .{ .had = 0o646, .uid = null, .gid = null, .gives = 0o646 },
+    }) |c| {
+        const got = granted(.fromMode(c.had), .{ .uid = c.uid, .gid = c.gid });
+        try std.testing.expectEqual(c.gives, got.toMode());
     }
 }
 

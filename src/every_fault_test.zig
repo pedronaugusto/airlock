@@ -25,7 +25,7 @@ const is_darwin = os.isDarwin();
 const is_tested_os = is_linux or is_darwin or is_windows;
 
 /// The operation a fault case runs.
-pub const Kind = enum { replace, create_new, keep_existing, ordered, sync_file, sync_mapped, rename, rename_preserve, remove, batch, batch_two_dirs, sym_link, make_path, copy, lock, closed_lock_committed, closed_lock_released, temp_dir, temp_file };
+pub const Kind = enum { replace, create_new, keep_existing, ordered, sync_file, sync_mapped, rename, rename_preserve, remove, batch, batch_two_dirs, sym_link, make_path, copy, lock, closed_lock_committed, closed_lock_released, temp_dir, temp_file, replace_owned };
 
 /// The error classes tried at each of airlock's calls: a refusal where the
 /// call has one, a failure, a full disk, an interruption, a cancel, and on
@@ -51,7 +51,7 @@ fn faultClasses(call: Call) []const shakedown.IoFault {
     return switch (call) {
         .sync_full, .sync_barrier, .sync_dir => if (is_darwin) &(common ++ darwin_refusal) else &(common ++ refusal),
         .sync_data, .sync_plain, .sync_writeout, .rename_noreplace => &(common ++ refusal),
-        .link => &(common ++ [_]F{.{ .fail = error.PERM }}),
+        .link, .set_owner => &(common ++ [_]F{.{ .fail = error.PERM }}),
         // A parent that vanished: makePath starts again.
         .make_dir => &(common ++ [_]F{ .{ .fail = error.NOENT }, .{ .fail = error.EXIST } }),
         .symlink => &(common ++ [_]F{.{ .fail = error.EXIST }}),
@@ -167,6 +167,7 @@ pub const Operation = struct {
                 _ = try lock.close(io, .{});
                 if (s.kind == .closed_lock_committed) s.reached = (try lock.commit(io, .{})).reached;
             },
+            .replace_owned => s.reached = (try airlock.writeFile(io, dir, "a", "new", .{ .create = .{ .owner = .keep_if_allowed } })).reached,
             .temp_dir => try fillTempDir(io, dir),
             .temp_file => {
                 var t = try airlock.tempFile(io, dir, .{});
@@ -365,6 +366,11 @@ fn everyFault(kind: Kind) !void {
 
 test "every fault: replace at data" {
     try everyFault(.replace);
+}
+
+test "every fault: a replace that keeps what it may of the owner" {
+    if (is_windows) return error.SkipZigTest;
+    try everyFault(.replace_owned);
 }
 
 test "every fault: replace at ordered" {

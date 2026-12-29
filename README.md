@@ -159,7 +159,10 @@ an exact one, such as a git `.lock` file. A nested destination has its
 directory opened once and held, so the create, the rename and the directory
 sync all work relative to one handle. By default the temp is created with the
 permissions of the file it replaces, so replacing a `0600` file never leaves it
-readable by others, not while it is written either. A write through `writer` that fails
+readable by others, not while it is written either. `CreateOptions.owner` keeps
+its owner and group too: `keep` or the create fails, `keep_if_allowed` as much
+of them as the process may give, with permissions that then give nobody more
+than they did. A write through `writer` that fails
 poisons the pending, since what reached the file is unknown. `commit` syncs the
 temp through the handle that wrote it, publishes it, and syncs the directory
 that received the name. A replace costs two flushes on
@@ -356,7 +359,8 @@ batch writeouts, barriers, fallbacks and fences, goes through it.
   the fast path of a durable copy (`copyFile`, `copyFrom`), never on its own: a clone
   that is never synced and published is not durable. Windows copies; its
   block cloning (ReFS, Dev Drive) is not asked for yet. A replace keeps
-  the permissions it replaces, not extended attributes, ACLs or ownership.
+  the permissions it replaces and, where asked, the owner and group, not extended
+  attributes, ACLs or a Windows owner.
 - A replace or a link swap replaces the name, a symbolic link included; it
   does not write through it.
 - No identity that survives a remount.

@@ -22,7 +22,7 @@ const os = builtin.target.os.tag;
 const is_tested_os = os == .linux or os.isDarwin() or os == .windows;
 
 /// The operation a crash case runs.
-pub const Kind = enum { replace, create_new, keep_existing, ordered, sync_file, rename, rename_preserve, remove, batch, batch_two_dirs, copy_batch, sym_link, make_path, make_path_again, copy, clone, lock, closed_locks, temp_dir };
+pub const Kind = enum { replace, create_new, keep_existing, ordered, sync_file, rename, rename_preserve, remove, batch, batch_two_dirs, copy_batch, sym_link, make_path, make_path_again, copy, clone, lock, closed_locks, temp_dir, replace_owned };
 
 /// The simulated disk's names, as this platform's file systems compare them.
 const names: @FieldType(shakedown.Sim.Fs.Options, "names") = if (os.isDarwin()) .darwin else if (os == .windows) .windows else .posix;
@@ -65,7 +65,7 @@ pub const Operation = struct {
         s.h = try Seam.create(sim.allocator(), sim.io(), .{ .plan = s.plan, .trace = .off });
         s.reached = .none;
         s.returned = false;
-        s.ready = s.kind != .sym_link;
+        s.ready = s.kind != .sym_link and s.kind != .replace_owned;
     }
 
     pub fn tearDown(s: *Operation) void {
@@ -87,6 +87,14 @@ pub const Operation = struct {
             _ = try airlock.symLink(io, dir, "old-target", "a", .{});
             s.ready = true;
         }
+        if (s.kind == .replace_owned) {
+            // "a" is another user's, durably, before the run replaces it.
+            const file = try dir.openFile(io, "a", .{ .mode = .read_write });
+            defer file.close(io);
+            try file.setOwner(io, 7, 8);
+            _ = try airlock.syncFile(io, file, .{ .level = .full });
+            s.ready = true;
+        }
         const commit: airlock.Pending.CommitOptions = .{ .barrier = s.barrier };
         switch (s.kind) {
             .replace, .ordered, .create_new, .keep_existing => {
@@ -98,6 +106,10 @@ pub const Operation = struct {
                 };
                 options.level = if (s.kind == .ordered) .ordered else .data;
                 const done = try airlock.writeFile(io, dir, "a", "new", .{ .commit = options });
+                s.reached = done.reached;
+            },
+            .replace_owned => {
+                const done = try airlock.writeFile(io, dir, "a", "new", .{ .create = .{ .owner = .keep }, .commit = .{ .level = .full, .barrier = s.barrier } });
                 s.reached = done.reached;
             },
             .sync_file => {
@@ -216,6 +228,7 @@ pub const Operation = struct {
         const cwd = Io.Dir.cwd();
         if (s.kind == .lock or s.kind == .closed_locks) for (s.dests()) |d| try checkLock(io, gpa, d, durable);
         if (s.kind == .rename_preserve) try expectOneName(io);
+        if (s.kind == .replace_owned and s.returned and s.reached.atLeast(.full)) try expectOwner(io, gpa, "a", 7, 8);
         switch (s.kind) {
             .sync_file => if (durable) try expectContents(io, "a", "new"),
             .temp_dir => try expectContents(io, "a", "old"),
@@ -290,6 +303,15 @@ fn expectOneName(io: Io) !void {
     try testing.expectEqual(@as(usize, 1), found);
 }
 
+/// The owner is metadata: durable once a commit at `full` returned.
+fn expectOwner(io: Io, gpa: std.mem.Allocator, name: []const u8, uid: u32, gid: u32) !void {
+    const h = try Seam.create(gpa, io, .{ .trace = .off });
+    defer h.destroy();
+    const stat = try airlock.stat(h.io(), Io.Dir.cwd(), name, .{});
+    try testing.expectEqual(uid, stat.uid);
+    try testing.expectEqual(gid, stat.gid);
+}
+
 fn expectContents(io: Io, name: []const u8, expected: []const u8) !void {
     var buffer: [16]u8 = undefined;
     try testing.expectEqualStrings(expected, try Io.Dir.cwd().readFile(io, name, &buffer));
@@ -336,6 +358,11 @@ test "every crash: replace at data" {
 
 test "every crash: replace at ordered" {
     try crashes(.ordered);
+}
+
+test "every crash: a replace at full that keeps the owner" {
+    if (os == .windows) return error.SkipZigTest;
+    try crashes(.replace_owned);
 }
 
 test "every crash: create_new" {

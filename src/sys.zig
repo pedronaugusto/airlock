@@ -594,6 +594,40 @@ pub fn setMode(io: Io, handle: Handle, mode: Io.File.Permissions) SetModeError!v
     };
 }
 
+/// `SetModeError`, or `Refused`: this process may not give the file that owner
+/// or group, or the file system keeps none.
+pub const SetOwnerError = SetModeError || Refused;
+
+fn fchownRaw(fd: posix.fd_t, uid: u32, gid: u32) if (is_linux) usize else c_int {
+    if (is_linux) return linux.fchown(fd, uid, gid);
+    return std.c.fchown(fd, uid, gid);
+}
+
+/// Owner and group on the open handle, null for one that stays: `fchown`,
+/// which clears the set-id bits. Refused on Windows, whose owner is part of
+/// a file's access list.
+pub fn setOwner(io: Io, handle: Handle, uid: ?u32, gid: ?u32) SetOwnerError!void {
+    if (is_windows) return error.Refused;
+    const unchanged = std.math.maxInt(u32); // -1
+    const e = switch (try retrying(io, .set_owner, null, fchownRaw, .{ handle, uid orelse unchanged, gid orelse unchanged })) {
+        .code => |c| c,
+        .route => |route| return fileOf(handle).setOwner(route.io, uid, gid) catch |err| switch (err) {
+            error.AccessDenied, error.PermissionDenied => error.Refused,
+            else => |other| other,
+        },
+    };
+    return switch (e) {
+        .SUCCESS => {},
+        // An id a user namespace has no number for is `INVAL`.
+        .PERM, .ACCES, .INVAL, .NOSYS, .OPNOTSUPP => error.Refused,
+        .IO => error.InputOutput,
+        .NOMEM => error.SystemResources,
+        .NOSPC, .DQUOT => error.NoSpaceLeft,
+        .ROFS => error.ReadOnlyFileSystem,
+        else => posix.unexpectedErrno(e),
+    };
+}
+
 fn isReadOnly(mode: Io.File.Permissions) bool {
     if (is_windows) return @backingInt(mode) & 1 != 0; // FILE_ATTRIBUTE_READONLY
     return mode.readOnly();
