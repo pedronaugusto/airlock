@@ -415,7 +415,7 @@ test "a failure after a rename is PublishedNotDurable" {
     if (!is_tested_os) return error.SkipZigTest;
     var s: harness.Scratch = .init();
     defer s.cleanup();
-    const after: Call = if (is_linux) .sync_dir else if (is_darwin) .sync_full else .sync_full;
+    const after: Call = if (is_linux) .sync_dir else .sync_full;
     const n: u32 = if (is_windows) 2 else 1;
     const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{seam.fail(after, n, io_error)} });
     defer h.destroy();

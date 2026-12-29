@@ -66,7 +66,7 @@ test "a refused call falls back to the next one, never to a weaker one first" {
     const file = try scratchFile(&s);
     defer file.close(testing.io);
 
-    const first: Call = if (is_darwin) .sync_full else if (is_linux) .sync_data else .sync_data;
+    const first: Call = if (is_darwin) .sync_full else .sync_data;
     const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{seam.always(first, refusal)} });
     defer h.destroy();
     const reached = try airlock.syncFile(h.io(), file, .{ .level = .data });
