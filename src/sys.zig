@@ -874,11 +874,12 @@ pub const OpenDirNoFollowError = OpenDirError || error{
 /// NetBSD), and on Windows the reparse point itself opened and its tag read. Any other
 /// reparse point (a cloud placeholder) is the directory it is.
 pub fn openDirNoFollow(io: Io, dir: Handle, name: []const u8) OpenDirNoFollowError!Handle {
-    if (is_windows) return openDirNoFollowWindows(io, dir, name);
-    return openDirNoFollowPosix(io, dir, name) catch |err| switch (err) {
+    const opened = if (is_windows) openDirNoFollowWindows(io, dir, name) else openDirNoFollowPosix(io, dir, name);
+    return opened catch |err| switch (err) {
         // `ENOTDIR` for a link too where the directory is checked first
-        // (macOS): the name itself, not followed, says which. Asked after,
-        // it changes only which refusal is reported.
+        // (macOS, and a simulated disk on every system): the name itself, not
+        // followed, says which. Asked after, it changes only which refusal is
+        // reported.
         error.NotDir => if (statPath(io, dir, name, false)) |full|
             (if (full.kind == .sym_link) error.IsLink else error.NotDir)
         else |asked| switch (asked) {
