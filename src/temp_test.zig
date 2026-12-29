@@ -129,6 +129,13 @@ test "a folder that cannot be opened is not left, and a taken name is drawn agai
     try testing.expectError(error.ProcessFdQuotaExceeded, airlock.tempDir(h.io(), s.dir(), .{}));
     try testing.expectEqual(2, h.count(.make_dir));
     try testing.expectEqual(0, (try s.entries("")).count);
+    // One that cannot be removed either is there still, and the caller is told.
+    h.setPlan(&.{ seam.fail(.open_dir, 1, .MFILE), seam.fail(.remove_dir, 1, .ACCES) });
+    try testing.expectError(error.FolderLeft, airlock.tempDir(h.io(), s.dir(), .{}));
+    try testing.expectEqual(1, (try s.entries("")).count);
+    // One that another took away meanwhile is not.
+    h.setPlan(&.{ seam.fail(.open_dir, 1, .MFILE), seam.fail(.remove_dir, 1, .NOENT) });
+    try testing.expectError(error.ProcessFdQuotaExceeded, airlock.tempDir(h.io(), s.dir(), .{}));
     // A file system that says every name is taken is not asked for ever.
     h.setPlan(&.{seam.always(.make_dir, .EXIST)});
     try testing.expectError(error.PathAlreadyExists, airlock.tempDir(h.io(), s.dir(), .{}));

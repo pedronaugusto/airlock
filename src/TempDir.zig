@@ -33,7 +33,11 @@ pub const Options = struct {
 };
 
 /// What `create` can fail with.
-pub const CreateError = sys.MakeDirError || sys.OpenDirNoFollowError || Io.RandomSecureError;
+pub const CreateError = sys.MakeDirError || sys.OpenDirNoFollowError || Io.RandomSecureError || error{
+    /// The folder was made, but could be neither opened nor removed again: it
+    /// is still in `parent`, empty.
+    FolderLeft,
+};
 
 /// What `remove` can fail with.
 pub const RemoveError = tree.Error;
@@ -74,8 +78,13 @@ pub fn create(io: Io, parent: Io.Dir, options: Options) CreateError!TempDir {
     const handle = sys.openDirNoFollow(io, parent.handle, drawn.constItems()) catch |err| {
         const protection = io.swapCancelProtection(.blocked);
         defer _ = io.swapCancelProtection(protection);
-        // glint-ignore: Z026 -- the folder was made and cannot be opened, which is what the caller is told; an empty one may stay
-        sys.removeDir(io, parent.handle, drawn.constItems()) catch {};
+        sys.removeDir(io, parent.handle, drawn.constItems()) catch |refused| {
+            // Another took it away: none of it is left.
+            if (refused == error.FileNotFound) return err;
+            // A cancel is told at the task's next cancelation point.
+            if (err == error.Canceled) io.recancel();
+            return error.FolderLeft;
+        };
         return err;
     };
     return .{ .handle = .init(.{ .handle = handle }), .parent = .of(parent), .drawn = drawn };

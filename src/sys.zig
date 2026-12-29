@@ -2632,15 +2632,19 @@ fn clearReadOnly(io: Io, root: windows.HANDLE, name: []const u8) Io.Cancelable!?
 
 /// Gives `name` in `root` back the attributes `clearReadOnly` found, as
 /// cleanup: a cancel must not leave the file writable, so it waits for the
-/// caller's next cancelation point.
-fn restoreAttributes(io: Io, root: windows.HANDLE, name: []const u8, had: windows.FILE.ATTRIBUTE) void {
+/// caller's next cancelation point. False where the file is there without them.
+fn restoreAttributes(io: Io, root: windows.HANDLE, name: []const u8, had: windows.FILE.ATTRIBUTE) bool {
     const protection = io.swapCancelProtection(.blocked);
     defer _ = io.swapCancelProtection(protection);
-    // glint-ignore: Z026 -- the rename or removal that failed is what the caller is told, and a name that is gone or cannot be opened has nothing to give back to
-    const attributes = openAttributes(io, root, name) catch return;
+    const attributes = openAttributes(io, root, name) catch |err| return switch (err) {
+        // The name is gone, or going: an open for attributes alone shares with
+        // every other, so only a deletion makes it busy.
+        error.FileNotFound, error.FileBusy => true,
+        else => false,
+    };
     defer release(io, attributes);
-    // The rename or removal that failed is what the caller is told.
-    _ = setAttributes(io, attributes, had) catch .CANCELLED;
+    const status = setAttributes(io, attributes, had) catch .CANCELLED;
+    return status == .SUCCESS;
 }
 
 /// A handle on `name` in `root` for its attributes alone, the link itself
@@ -3048,10 +3052,12 @@ pub fn renameByHandle(io: Io, handle: windows.HANDLE, from_dir: windows.HANDLE, 
         // it is opened again for that, since a handle on it held meanwhile
         // would itself refuse the rename.
         if (status == .ACCESS_DENIED and replace) if (try clearReadOnly(io, root, name)) |had| {
-            var replaced = false;
-            defer if (!replaced) restoreAttributes(io, root, name, had);
-            status = statusOf(try retryingNt(io, .rename, name, ntRenameByHandle, .{ handle, root, name, replace, false }), .NOT_SUPPORTED);
-            replaced = status == .SUCCESS;
+            const again = retryingNt(io, .rename, name, ntRenameByHandle, .{ handle, root, name, replace, false });
+            const replaced = if (again) |attempt| statusOf(attempt, .NOT_SUPPORTED) == .SUCCESS else |_| false;
+            const kept = replaced or restoreAttributes(io, root, name, had);
+            status = statusOf(try again, .NOT_SUPPORTED);
+            // As for a sync: a file left writable is never passed over.
+            if (!kept) return error.AccessDenied;
         };
     }
     return switch (status) {
@@ -3111,10 +3117,11 @@ pub fn dispose(io: Io, handle: windows.HANDLE, dir: windows.HANDLE, name: []cons
         var legacy: windows.FILE.DISPOSITION.INFORMATION = .{ .DeleteFile = .TRUE };
         status = statusOf(try retryingNt(io, .dispose, name, ntSetInfo, .{ handle, std.mem.asBytes(&legacy), .Disposition }), .NOT_SUPPORTED);
         if (status == .CANNOT_DELETE) if (try clearReadOnly(io, dir, name)) |had| {
-            var gone = false;
-            defer if (!gone) restoreAttributes(io, dir, name, had);
-            status = statusOf(try retryingNt(io, .dispose, name, ntSetInfo, .{ handle, std.mem.asBytes(&legacy), .Disposition }), .NOT_SUPPORTED);
-            gone = status == .SUCCESS;
+            const again = retryingNt(io, .dispose, name, ntSetInfo, .{ handle, std.mem.asBytes(&legacy), .Disposition });
+            const gone = if (again) |attempt| statusOf(attempt, .NOT_SUPPORTED) == .SUCCESS else |_| false;
+            const kept = gone or restoreAttributes(io, dir, name, had);
+            status = statusOf(try again, .NOT_SUPPORTED);
+            if (!kept) return error.AccessDenied;
         };
     }
     return if (status == .SUCCESS) {} else disposeFailure(status);

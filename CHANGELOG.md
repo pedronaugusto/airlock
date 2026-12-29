@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Breaking
+
+- `TempDir.CreateError` gains `error.FolderLeft`: `tempDir` (`TempDir.create`) made the folder and could neither open it nor remove it again, so it is still in `parent`, empty. It gave the open's error, and nothing said that a folder was left. A `switch` over the errors gains an arm.
+
+### Fixed
+
+- Windows, on a file system without the POSIX rename and delete: a replace or a removal that fails, and cannot give the read-only file that stays its attribute back, is `error.AccessDenied`, as a sync of such a file is. It gave the first failure alone, with the file left writable.
+
 ## [0.11.0] - 2026-12-29
 
 ### Breaking
