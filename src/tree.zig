@@ -4,7 +4,6 @@
 //! removed and what it leads to is never touched.
 const std = @import("std");
 const Io = std.Io;
-const aegis = @import("aegis");
 const sys = @import("sys.zig");
 const held = @import("held.zig");
 const names = @import("names.zig");
