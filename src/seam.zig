@@ -51,6 +51,9 @@ pub const Call = enum(u8) {
     link,
     /// `unlinkat`.
     unlink,
+    /// An empty directory's removal: `unlinkat(AT_REMOVEDIR)`; on Windows
+    /// only through a route, a disposition by handle being `dispose`.
+    remove_dir,
     /// Windows delete by handle with POSIX semantics.
     dispose,
     /// A file's identity (`statx`, `fstat`, `fstatat`, `FileIdInformation`),

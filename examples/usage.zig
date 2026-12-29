@@ -49,4 +49,19 @@ pub fn main(init: std.process.Init) !void {
     const b = try airlock.FileId.ofPath(io, cwd, ".zig-cache/airlock-example/objects/ab/cdef", .{});
     std.debug.assert(a.eql(b));
     // --- README:usage ---
+
+    // --- README:temporary ---
+    // A folder only this user may enter, for work that is thrown away:
+    // `deinit` removes it with all that is in it, and follows no link out.
+    const system = airlock.TempDir.systemPath(init.environ_map) orelse ".";
+    const tmp = try Io.Dir.cwd().openDir(io, system, .{});
+    defer tmp.close(io);
+    var work = try airlock.tempDir(io, tmp, .{ .prefix = "build-" });
+    defer work.deinit(io);
+    try work.dir().writeFile(io, .{ .sub_path = "main.o", .data = "..." });
+
+    // A file with no name, gone once it is closed.
+    const spill = try airlock.unnamedFile(io, tmp);
+    defer spill.close(io);
+    // --- README:temporary ---
 }

@@ -5,7 +5,7 @@ written through a file's mapping at a level you choose and tells you what was
 reached, publishes a file atomically (replace,
 create or keep) and a symbolic link too, creates directories durably, puts many
 files under the fewest barriers, removes the temps a crash left behind,
-tells files apart by identity rather than by path, stats a path whole and says
+makes temporary folders and files, tells files apart by identity rather than by path, stats a path whole and says
 what volume a directory is on.
 
 ## Install
@@ -91,6 +91,25 @@ std.debug.assert(reached.atLeast(.data));
 const a = try airlock.FileId.ofPath(io, dir, "objects/ab/cdef", .{});
 const b = try airlock.FileId.ofPath(io, cwd, ".zig-cache/airlock-example/objects/ab/cdef", .{});
 std.debug.assert(a.eql(b));
+```
+<!-- END GENERATED -->
+
+What is thrown away goes into a temporary folder or file:
+
+<!-- BEGIN GENERATED zig build docs -- temporary -->
+```zig
+// A folder only this user may enter, for work that is thrown away:
+// `deinit` removes it with all that is in it, and follows no link out.
+const system = airlock.TempDir.systemPath(init.environ_map) orelse ".";
+const tmp = try Io.Dir.cwd().openDir(io, system, .{});
+defer tmp.close(io);
+var work = try airlock.tempDir(io, tmp, .{ .prefix = "build-" });
+defer work.deinit(io);
+try work.dir().writeFile(io, .{ .sub_path = "main.o", .data = "..." });
+
+// A file with no name, gone once it is closed.
+const spill = try airlock.unnamedFile(io, tmp);
+defer spill.close(io);
 ```
 <!-- END GENERATED -->
 
@@ -196,6 +215,16 @@ removes the random temps a crash or a kill left, by prefix and age, and nothing
 else: only names a random temp can have, left untouched long enough that no
 other process is still making them. The age counts from the later of the
 modification and the change time, so a temp given an old file's times stays.
+
+`tempDir` makes a folder and `tempFile` a file for what is thrown away, in the
+directory given (`TempDir.systemPath` is the system's own). Each is its user's
+alone from the call that makes it, mode 0700 and 0600, on Windows an access list
+of its own, and its name has 128 bits from the system's secure source. `remove`
+takes a folder with all that is in it, whatever its depth, with two directories
+open and no memory; a link in it is removed, never followed. `unnamedFile` is a
+file whose name is gone before the call returns. None of them is synced, and a
+folder may be left by a crash: nothing says whether one is still in use, so
+none is pruned.
 
 `resolve` takes a path from untrusted input, an archive's member or a patch's
 file, and resolves it beneath a root directory: no absolute path, no `..`, and
@@ -369,7 +398,7 @@ meet: a refusal, `EIO`, `ENOSPC`, `EACCES`, `EINTR`, a cancel and, on Windows, a
 sharing violation and a pending delete. shakedown's `everyFault` runs every one
 of those at every step of a sync, a replace in each publish mode, a rename, one
 that preserves, a remove, a link swap, a `makePath`, a copy, a lock's commit,
-a closed lock's commit and release and a batch with a fence, and checks that the destination is old or new and never
+a closed lock's commit and release, a temporary folder and file and a batch with a fence, and checks that the destination is old or new and never
 torn, that no temp is left, that a failed sync is never followed by another sync
 of that file, that what was reported is no more than a crash model proves, and that no crash state shows a rename after
 a fence without those before it. The model replays a run's calls against each

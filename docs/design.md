@@ -66,7 +66,7 @@ beside that name. Both take the directory they are made in, since only the progr
   takes two open directories and two listings, no memory, and one rename for each directory below the first level.
 - **Nothing is promised about a crash.** A folder may be left, whole or in part, and nothing in it says whether it is
   still in use, so there is no prune for folders. A named file left has a random temp's name, which `pruneTemps` takes; an
-  unnamed one has lost its name before the call returns, and the system frees it.
+  unnamed one has lost its name before the call returns (on Windows it is marked for deletion), and the system frees it.
 
 ## Beneath a root
 

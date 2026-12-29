@@ -22,7 +22,7 @@ const os = builtin.target.os.tag;
 const is_tested_os = os == .linux or os.isDarwin() or os == .windows;
 
 /// The operation a crash case runs.
-pub const Kind = enum { replace, create_new, keep_existing, ordered, sync_file, rename, rename_preserve, remove, batch, batch_two_dirs, copy_batch, sym_link, make_path, make_path_again, copy, clone, lock, closed_locks };
+pub const Kind = enum { replace, create_new, keep_existing, ordered, sync_file, rename, rename_preserve, remove, batch, batch_two_dirs, copy_batch, sym_link, make_path, make_path_again, copy, clone, lock, closed_locks, temp_dir };
 
 /// The simulated disk's names, as this platform's file systems compare them.
 const names: @FieldType(shakedown.Sim.Fs.Options, "names") = if (os.isDarwin()) .darwin else if (os == .windows) .windows else .posix;
@@ -147,6 +147,15 @@ pub const Operation = struct {
                 for (&locks) |*lock| reached = .min(reached, (try lock.commit(io, commit)).reached);
                 s.reached = reached;
             },
+            // Nothing is promised of the folder: only that no crash of it
+            // touches what is beside it.
+            .temp_dir => {
+                var t = try airlock.tempDir(io, dir, .{ .prefix = "scratch-" });
+                defer t.deinit(io);
+                try t.dir().createDir(io, "x", .default_dir);
+                try t.dir().writeFile(io, .{ .sub_path = "x/f", .data = "new" });
+                try t.remove(io);
+            },
         }
         s.returned = true;
     }
@@ -209,6 +218,7 @@ pub const Operation = struct {
         if (s.kind == .rename_preserve) try expectOneName(io);
         switch (s.kind) {
             .sync_file => if (durable) try expectContents(io, "a", "new"),
+            .temp_dir => try expectContents(io, "a", "old"),
             .remove => if (durable) try testing.expectError(error.FileNotFound, cwd.statFile(io, "a", .{})),
             .make_path => if (durable) (try cwd.openDir(io, "sub/x/y", .{})).close(io),
             .make_path_again => if (durable) (try cwd.openDir(io, "x/y/z", .{})).close(io),
@@ -384,6 +394,10 @@ test "every crash: a lock committed" {
 test "every crash: two locks closed, then committed one after the other" {
     var ctx: Operation = .{ .kind = .closed_locks, .max_states = 4096 };
     try everyCrash(&ctx);
+}
+
+test "every crash: a temporary folder, which touches nothing beside it" {
+    try crashes(.temp_dir);
 }
 
 test "every crash: makePath" {

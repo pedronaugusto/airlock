@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Breaking
+
+- `airlock.testing.Call` (`Seam`'s plans, counts and traces) gains `remove_dir`: a `switch` over it gains an arm.
+
+### Added
+
+- `TempDir` (`tempDir(io, parent, options)`, `TempDir.Options`, `TempDir.CreateError`, `TempDir.RemoveError`): a temporary folder, its user's alone from the call that makes it, under a name with 128 bits from `std.Io.randomSecure`. `dir` and `name` lend it, `remove` and `deinit` take it away with all that is in it and never follow a link, in constant memory at any depth, and `keep` leaves it. `TempDir.systemPath(environ)` is the system's own directory for them. Not synced, and one a crash leaves is the caller's to remove.
+- `TempFile` (`tempFile(io, parent, options)`, `TempFile.Options`, `TempFile.CreateError`, `TempFile.RemoveError`): a temporary file open for reading and writing, private and named the same way. `unnamedFile(io, parent)` (`TempFile.unnamed`, `TempFile.UnnamedError`) is one with no name, gone once it is closed, after a crash too.
+
 ## [0.10.0] - 2026-12-28
 
 ### Breaking

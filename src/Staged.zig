@@ -168,7 +168,7 @@ pub const CreateError = sys.OpenFileError || sys.SetModeError || sys.StatPathErr
 
 /// How many random names a create draws before it believes the filesystem
 /// is lying about `O_EXCL`.
-const max_draws = 4;
+pub const max_draws = 4;
 
 /// Creates the temp for `dest_sub_path`, relative to `dir`, as
 /// `Pending.create` documents.
@@ -299,12 +299,24 @@ pub const DrawnName = @import("aegis").bounded.Array(u8, 64);
 
 /// The prefix, then 26 lowercase base32 characters of 128 random bits.
 pub fn drawName(io: Io, prefix: []const u8) DrawnName {
-    assert.invariant(prefix.len <= max_prefix, "drawName: the prefix is longer than max_prefix");
     var random: [16]u8 = undefined;
     io.random(&random);
+    return nameOf(prefix, &random);
+}
+
+/// `drawName` with bits from outside the process, for a name in a directory
+/// others write to, where one they foresee is one they can take first.
+pub fn drawSecureName(io: Io, prefix: []const u8) Io.RandomSecureError!DrawnName {
+    var random: [16]u8 = undefined;
+    try io.randomSecure(&random);
+    return nameOf(prefix, &random);
+}
+
+fn nameOf(prefix: []const u8, random: *const [16]u8) DrawnName {
+    assert.invariant(prefix.len <= max_prefix, "drawName: the prefix is longer than max_prefix");
     var name: DrawnName = .init;
     name.appendSlice(prefix) catch assert.never("the contract above bounds the prefix, so the name is at most 58 bytes");
-    name.appendSlice(&encodeBase32(&random)) catch assert.never("the contract above bounds the prefix, so the name is at most 58 bytes");
+    name.appendSlice(&encodeBase32(random)) catch assert.never("the contract above bounds the prefix, so the name is at most 58 bytes");
     return name;
 }
 

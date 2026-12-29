@@ -169,6 +169,17 @@ pub const lock = Lock.take;
 /// What a held `<path>.lock` says of its holder; null when it is not held.
 pub const lockHolder = Lock.heldBy;
 
+/// A temporary folder, private to its user, and removed with what is in it.
+pub const TempDir = @import("TempDir.zig");
+/// Makes a temporary folder in a directory.
+pub const tempDir = TempDir.create;
+/// A temporary file, private to its user, under a name or under none.
+pub const TempFile = @import("TempFile.zig");
+/// Makes a temporary file in a directory.
+pub const tempFile = TempFile.create;
+/// A temporary file with no name, gone once it is closed.
+pub const unnamedFile = TempFile.unnamed;
+
 /// Which file a handle or path is, by volume and file number.
 pub const FileId = @import("FileId.zig");
 
@@ -198,6 +209,8 @@ test {
     _ = Pending;
     _ = Batch;
     _ = Lock;
+    _ = TempDir;
+    _ = TempFile;
     _ = FileId;
     _ = stat_mod;
     _ = Volume;

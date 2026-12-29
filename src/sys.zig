@@ -533,7 +533,7 @@ pub const CreateTempError = OpenFileError || error{Busy};
 /// name is never clobbered. Windows: share read and delete only, with
 /// delete access held, so a scanner can never block the rename.
 pub fn createTemp(io: Io, dir: Handle, name: []const u8, mode: Io.File.Permissions, read: bool) CreateTempError!Handle {
-    if (is_windows) return createTempWindows(io, dir, name, read);
+    if (is_windows) return createTempWindows(io, dir, name, read, .shared);
     const path = try posixPath(name);
     var flags: posix.O = .{ .ACCMODE = if (read) .RDWR else .WRONLY, .CLOEXEC = true };
     flags.CREAT = true;
@@ -556,6 +556,13 @@ pub fn createTemp(io: Io, dir: Handle, name: []const u8, mode: Io.File.Permissio
             else => return openFileFailure(e),
         }
     }
+}
+
+/// `createTemp`, opened for reading too, of a file for its own user alone:
+/// mode 0600, on Windows `private_security`.
+pub fn createPrivate(io: Io, dir: Handle, name: []const u8) CreateTempError!Handle {
+    if (is_windows) return createTempWindows(io, dir, name, true, .private);
+    return createTemp(io, dir, name, .fromMode(0o600), true);
 }
 
 /// `createTemp` through a route: an exclusive create.
@@ -776,8 +783,11 @@ pub fn unlink(io: Io, dir: Handle, name: []const u8) UnlinkError!void {
         .code => |c| c,
         .route => |route| return dirOf(dir).deleteFile(route.io, name),
     };
+    return if (e == .SUCCESS) {} else unlinkFailure(e);
+}
+
+fn unlinkFailure(e: posix.E) UnlinkError {
     return switch (e) {
-        .SUCCESS => {},
         .NOENT => error.FileNotFound,
         .ACCES => error.AccessDenied,
         .PERM => error.PermissionDenied,
@@ -791,6 +801,31 @@ pub fn unlink(io: Io, dir: Handle, name: []const u8) UnlinkError!void {
         .NOSPC => error.NoSpaceLeft,
         .ROFS => error.ReadOnlyFileSystem,
         else => posix.unexpectedErrno(e),
+    };
+}
+
+pub const RemoveDirError = UnlinkError || error{DirNotEmpty};
+
+fn rmdiratRaw(dir: posix.fd_t, path: [*:0]const u8) if (is_linux) usize else c_int {
+    if (is_linux) return linux.unlinkat(dir, path, linux.AT.REMOVEDIR);
+    return std.c.unlinkat(dir, path, std.c.AT.REMOVEDIR);
+}
+
+/// `unlinkat(AT_REMOVEDIR)` of an empty directory: a file or a link of the
+/// name, one to a directory too, is `error.NotDir` and stays.
+pub fn removeDir(io: Io, dir: Handle, name: []const u8) RemoveDirError!void {
+    if (is_windows) return removeDirWindows(io, dir, name);
+    const path = try posixPath(name);
+    const e = switch (try retrying(io, .remove_dir, name, rmdiratRaw, .{ dir, &path })) {
+        .code => |c| c,
+        .route => |route| return dirOf(dir).deleteDir(route.io, name),
+    };
+    return switch (e) {
+        .SUCCESS => {},
+        .NOTEMPTY, .EXIST => error.DirNotEmpty,
+        // A name that ends in `.`.
+        .INVAL => error.BadPathName,
+        else => unlinkFailure(e),
     };
 }
 
@@ -834,7 +869,7 @@ fn openDirNoFollowPosix(io: Io, dir: Handle, name: []const u8) OpenDirNoFollowEr
                 if (code == .INTR) continue;
                 return noFollowFailure(code);
             },
-            .route => |route| return (dirOf(dir).openDir(route.io, name, .{ .follow_symlinks = false }) catch |err| return switch (err) {
+            .route => |route| return (dirOf(dir).openDir(route.io, name, .{ .iterate = true, .follow_symlinks = false }) catch |err| return switch (err) {
                 error.SymLinkLoop => error.IsLink,
                 else => |e| e,
             }).handle,
@@ -865,13 +900,22 @@ fn mkdiratRaw(dir: posix.fd_t, path: [*:0]const u8, mode: posix.mode_t) if (is_l
     return std.c.mkdirat(dir, path, mode);
 }
 
-/// `mkdirat(name, 0777)`: umask applies. Windows creates it by name.
-pub fn makeDir(io: Io, dir: Handle, name: []const u8) MakeDirError!void {
-    if (is_windows) return makeDirWindows(io, dir, name);
+/// Who may use what a call makes: whoever the system lets by default, or the
+/// user it is made by alone.
+pub const Privacy = enum { shared, private };
+
+/// `mkdirat(name)`, with mode 0777 or, `private`, 0700: umask applies.
+/// Windows creates it by name, a private one with `private_security`.
+pub fn makeDir(io: Io, dir: Handle, name: []const u8, privacy: Privacy) MakeDirError!void {
+    if (is_windows) return makeDirWindows(io, dir, name, privacy);
     const path = try posixPath(name);
-    const e = switch (try retrying(io, .make_dir, name, mkdiratRaw, .{ dir, &path, 0o777 })) {
+    const mode: posix.mode_t = switch (privacy) {
+        .shared => 0o777,
+        .private => 0o700,
+    };
+    const e = switch (try retrying(io, .make_dir, name, mkdiratRaw, .{ dir, &path, mode })) {
         .code => |c| c,
-        .route => |route| return dirOf(dir).createDir(route.io, name, .default_dir),
+        .route => |route| return dirOf(dir).createDir(route.io, name, .fromMode(mode)),
     };
     return switch (e) {
         .SUCCESS => {},
@@ -1865,8 +1909,7 @@ test "std's bad path name is a name too long where a component is past 255 units
     }
 }
 
-/// `NtCreateFile` on `name` relative to `root` (`root` itself when `name`
-/// is empty).
+/// `ntCreateAs` with the access list the directory gives.
 fn ntCreate(
     handle: *windows.HANDLE,
     access: windows.ACCESS_MASK,
@@ -1877,6 +1920,23 @@ fn ntCreate(
     disposition: windows.FILE.CREATE_DISPOSITION,
     options: windows.FILE.MODE,
 ) windows.NTSTATUS {
+    return ntCreateAs(handle, access, root, name, attributes, share, disposition, options, .shared);
+}
+
+/// `NtCreateFile` on `name` relative to `root` (`root` itself when `name`
+/// is empty). What it creates is `private` through its first access list:
+/// one set afterwards would leave a moment to open it in.
+fn ntCreateAs(
+    handle: *windows.HANDLE,
+    access: windows.ACCESS_MASK,
+    root: windows.HANDLE,
+    name: []const u8,
+    attributes: windows.FILE.ATTRIBUTE,
+    share: windows.FILE.SHARE,
+    disposition: windows.FILE.CREATE_DISPOSITION,
+    options: windows.FILE.MODE,
+    privacy: Privacy,
+) windows.NTSTATUS {
     var nt: windows.UNICODE_STRING = .init(&.{});
     var absolute = false;
     var space: Io.Threaded.WindowsPathSpace = undefined;
@@ -1885,10 +1945,61 @@ fn ntCreate(
         nt = space.string();
         absolute = Io.Dir.path.isAbsoluteWindowsWtf16(space.span());
     }
-    const attr: windows.OBJECT.ATTRIBUTES = .{ .RootDirectory = if (absolute) null else root, .ObjectName = &nt };
+    const attr: windows.OBJECT.ATTRIBUTES = .{
+        .RootDirectory = if (absolute) null else root,
+        .ObjectName = &nt,
+        // safe: the kernel copies the descriptor and never writes through the pointer
+        .SecurityDescriptor = if (privacy == .private) @constCast(&private_security) else null,
+    };
     var iosb: windows.IO_STATUS_BLOCK = std.mem.zeroes(windows.IO_STATUS_BLOCK);
     const status = windows.ntdll.NtCreateFile(handle, access, &attr, &iosb, null, attributes, share, disposition, options, null, 0);
     return if (name.len == 0) status else ntNamed(status, space.span());
+}
+
+/// The security descriptor of what is private to its user, as the kernel
+/// takes one in a single piece: `D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)`.
+/// Full access for the system, its administrators and the owner, inherited by
+/// all that is made inside, and nothing inherited from the directory it is in.
+/// `OW` is whoever owns the object, so no user's id has to be asked for.
+const private_security: [92]u8 align(4) = blk: {
+    // Revision 1; self-relative, its list present and protected; no owner,
+    // group or audit list given; the list right after these 20 bytes.
+    const head = [_]u8{ 1, 0, 0x04, 0x90 } ++ @as([12]u8, @splat(0)) ++ [_]u8{ 20, 0, 0, 0 };
+    // Revision 2, 72 bytes, 3 entries.
+    const list = [_]u8{ 2, 0, 72, 0, 3, 0, 0, 0 };
+    break :blk head ++ list ++ allowAll(5, &.{18}) ++ allowAll(5, &.{ 32, 544 }) ++ allowAll(3, &.{4});
+};
+
+/// An entry of an access list that allows the holder of `S-1-authority-parts`
+/// everything, here and in all that inherits it.
+fn allowAll(comptime authority: u8, comptime parts: []const u32) [16 + (4 * parts.len)]u8 {
+    var out: [16 + (4 * parts.len)]u8 = @splat(0);
+    // Allowed, inherited by files and by directories.
+    out[0] = 0;
+    out[1] = 0x1 | 0x2;
+    std.mem.writeInt(u16, out[2..4], out.len, .little);
+    std.mem.writeInt(u32, out[4..8], 0x1f01ff, .little); // FILE_ALL_ACCESS
+    out[8] = 1;
+    out[9] = parts.len;
+    out[15] = authority;
+    for (parts, 0..) |part, i| std.mem.writeInt(u32, out[16 + (4 * i) ..][0..4], part, .little);
+    return out;
+}
+
+test "the private descriptor is one list of three entries that fill it" {
+    const d = &private_security;
+    const at = std.mem.readInt(u32, d[16..20], .little);
+    try std.testing.expectEqual(d.len, at + std.mem.readInt(u16, d[at + 2 ..][0..2], .little));
+    const count = std.mem.readInt(u16, d[at + 4 ..][0..2], .little);
+    try std.testing.expectEqual(3, count);
+    var entry: usize = at + 8;
+    for (0..count) |_| {
+        const len = std.mem.readInt(u16, d[entry + 2 ..][0..2], .little);
+        // The head, the mask, and a SID of as many parts as it says.
+        try std.testing.expectEqual(16 + (4 * @as(usize, d[entry + 9])), len);
+        entry += len;
+    }
+    try std.testing.expectEqual(d.len, entry);
 }
 
 /// A directory opened relative to `root` (`sub_path` empty: `root` itself
@@ -1964,7 +2075,7 @@ fn openDirNoFollowWindows(io: Io, root: windows.HANDLE, name: []const u8) OpenDi
         windows.FILE.CREATE_DISPOSITION.OPEN,     windows.FILE.MODE{ .DIRECTORY_FILE = true, .IO = .SYNCHRONOUS_NONALERT, .OPEN_REPARSE_POINT = true },
     })) {
         .code => |c| c,
-        .route => |route| return (dirOf(root).openDir(route.io, name, .{ .follow_symlinks = false }) catch |err| return switch (err) {
+        .route => |route| return (dirOf(root).openDir(route.io, name, .{ .iterate = true, .follow_symlinks = false }) catch |err| return switch (err) {
             error.SymLinkLoop => error.IsLink,
             else => |e| e,
         }).handle,
@@ -2035,17 +2146,18 @@ fn symLinkWindows(io: Io, target: []const u8, root: windows.HANDLE, name: []cons
     }
 }
 
-fn makeDirWindows(io: Io, root: windows.HANDLE, name: []const u8) MakeDirError!void {
+fn makeDirWindows(io: Io, root: windows.HANDLE, name: []const u8, privacy: Privacy) MakeDirError!void {
     const access: windows.ACCESS_MASK = .{
         .STANDARD = .{ .SYNCHRONIZE = true },
         .SPECIFIC = .{ .FILE_DIRECTORY = .{ .LIST = true, .READ_ATTRIBUTES = true } },
     };
     var handle: windows.HANDLE = windows.INVALID_HANDLE_VALUE;
-    const status = switch (try retryingNt(io, .make_dir, name, ntCreate, .{
+    const status = switch (try retryingNt(io, .make_dir, name, ntCreateAs, .{
         &handle,                                  access,
         root,                                     name,
         windows.FILE.ATTRIBUTE{ .NORMAL = true }, windows.FILE.SHARE.VALID_FLAGS,
         windows.FILE.CREATE_DISPOSITION.CREATE,   windows.FILE.MODE{ .DIRECTORY_FILE = true, .IO = .SYNCHRONOUS_NONALERT },
+        privacy,
     })) {
         .code => |c| c,
         .route => |route| return dirOf(root).createDir(route.io, name, .default_dir),
@@ -2253,20 +2365,21 @@ fn openFailureNt(status: windows.NTSTATUS) OpenFileError {
     };
 }
 
-fn createTempWindows(io: Io, root: windows.HANDLE, name: []const u8, read: bool) CreateTempError!windows.HANDLE {
+fn createTempWindows(io: Io, root: windows.HANDLE, name: []const u8, read: bool, privacy: Privacy) CreateTempError!windows.HANDLE {
     const access: windows.ACCESS_MASK = .{
         .STANDARD = .{ .SYNCHRONIZE = true, .RIGHTS = .{ .DELETE = true } },
         .GENERIC = .{ .WRITE = true, .READ = read },
         .SPECIFIC = .{ .FILE = .{ .READ_ATTRIBUTES = true, .WRITE_ATTRIBUTES = true } },
     };
     var handle: windows.HANDLE = windows.INVALID_HANDLE_VALUE;
-    const status = switch (try retryingNt(io, .create_temp, name, ntCreate, .{
+    const status = switch (try retryingNt(io, .create_temp, name, ntCreateAs, .{
         &handle,                                  access,
         root,                                     name,
         windows.FILE.ATTRIBUTE{ .NORMAL = true }, windows.FILE.SHARE{ .READ = true, .DELETE = true },
         // The name's own reparse point collides: without this a create at a link makes the
         // link's target, where `O_EXCL` never follows one.
         windows.FILE.CREATE_DISPOSITION.CREATE,   windows.FILE.MODE{ .NON_DIRECTORY_FILE = true, .IO = .SYNCHRONOUS_NONALERT, .OPEN_REPARSE_POINT = true },
+        privacy,
     })) {
         .code => |c| c,
         .route => |route| return createTempRouted(route, root, name, .default_file, read),
@@ -2570,8 +2683,11 @@ pub fn dispose(io: Io, handle: windows.HANDLE, dir: windows.HANDLE, name: []cons
             gone = status == .SUCCESS;
         };
     }
+    return if (status == .SUCCESS) {} else disposeFailure(status);
+}
+
+fn disposeFailure(status: windows.NTSTATUS) UnlinkError {
     return switch (status) {
-        .SUCCESS => {},
         .ACCESS_DENIED, .CANNOT_DELETE => error.AccessDenied,
         .SHARING_VIOLATION => error.FileBusy,
         .DIRECTORY_NOT_EMPTY, .FILE_IS_A_DIRECTORY => error.IsDir,
@@ -2599,6 +2715,34 @@ fn unlinkWindows(io: Io, root: windows.HANDLE, name: []const u8, removes: Remove
     // A route deletes by name, which takes no directory.
     if (removes == .file and !isRouted(io) and try isDirectoryNt(handle)) return error.IsDir;
     return dispose(io, handle, root, name);
+}
+
+/// An empty directory's name deleted by a handle on the name itself, so a
+/// link to a directory is no directory here.
+fn removeDirWindows(io: Io, root: windows.HANDLE, name: []const u8) RemoveDirError!void {
+    if (isRouted(io)) return switch (try retryingNt(io, .remove_dir, name, routedOnly, .{})) {
+        .route => |route| dirOf(root).deleteDir(route.io, name),
+        // A plan's code: the disposition's own reading of it.
+        .code => |status| dirDisposeFailure(disposeFailure(status)),
+    };
+    const handle = openFileWindows(io, root, name, .delete) catch |err| return removalFailure(err);
+    defer release(io, handle);
+    if (!try isDirectoryNt(handle)) return error.NotDir;
+    return dispose(io, handle, root, name) catch |err| dirDisposeFailure(err);
+}
+
+/// What a disposition of a directory failed with: that it is one means that
+/// it is not empty.
+fn dirDisposeFailure(err: UnlinkError) RemoveDirError {
+    return switch (err) {
+        error.IsDir => error.DirNotEmpty,
+        else => |e| e,
+    };
+}
+
+/// Stands in for the system's call where a route makes it.
+fn routedOnly() windows.NTSTATUS {
+    return .NOT_SUPPORTED;
 }
 
 /// Whether the calls made with `io` go through a route, whose handles are

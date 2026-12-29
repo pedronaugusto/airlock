@@ -447,7 +447,7 @@ fn makeMissing(io: Io, dir: Io.Dir, sub_path: []const u8, options: MakePathOptio
     }
     var components: paths.Components = .{ .path = sub_path, .at = start, .end = end };
     while (components.next()) |name| {
-        const created = if (sys.makeDir(io, parent.dir().handle, name)) true else |err| switch (err) {
+        const created = if (sys.makeDir(io, parent.dir().handle, name, .shared)) true else |err| switch (err) {
             error.PathAlreadyExists => false,
             else => |e| return e,
         };
@@ -590,7 +590,7 @@ pub fn resolve(io: Io, root: Io.Dir, path: aegis.input.Untrusted([]const u8), op
             error.IsLink => return refuse(options.refusal, .link, component),
             error.FileNotFound => missing: {
                 const sync = options.create orelse return error.FileNotFound;
-                if (sys.makeDir(io, parent.dir().handle, component)) {
+                if (sys.makeDir(io, parent.dir().handle, component, .shared)) {
                     created += 1;
                 } else |e| switch (e) {
                     error.PathAlreadyExists => {},
