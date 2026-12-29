@@ -787,11 +787,10 @@ test "Windows: a read-only file that stays, and cannot be made read-only again, 
             .remove => &.{ seam.fail(.dispose, 1, .NOT_SUPPORTED), seam.fail(.dispose, 2, .CANNOT_DELETE), seam.fail(.dispose, 3, .SHARING_VIOLATION), unrestored },
         } });
         defer h.destroy();
-        const result = switch (how) {
-            .replace => airlock.writeFile(h.io(), s.dir(), "a", "new", .{ .commit = .{ .busy_deadline = .fromNanoseconds(0) } }),
-            .remove => airlock.remove(h.io(), s.dir(), "a", .{ .sync = .{ .level = .none } }),
-        };
-        try testing.expectError(error.AccessDenied, result);
+        switch (how) {
+            .replace => try testing.expectError(error.AccessDenied, airlock.writeFile(h.io(), s.dir(), "a", "new", .{ .commit = .{ .busy_deadline = .fromNanoseconds(0) } })),
+            .remove => try testing.expectError(error.AccessDenied, airlock.remove(h.io(), s.dir(), "a", .{ .sync = .{ .level = .none } })),
+        }
         try expectContents(&s, "a", "old");
         try testing.expect((try airlock.stat(testing.io, s.dir(), "a", .{})).attributes & 1 == 0); // FILE_ATTRIBUTE_READONLY
     }
