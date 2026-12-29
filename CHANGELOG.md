@@ -15,6 +15,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `TempDir` (`tempDir(io, parent, options)`, `TempDir.Options`, `TempDir.CreateError`, `TempDir.RemoveError`): a temporary folder, its user's alone from the call that makes it, under a name with 128 bits from `std.Io.randomSecure`. `dir` and `name` lend it, `remove` and `deinit` take it away with all that is in it and never follow a link, in constant memory at any depth, and `keep` leaves it. `TempDir.systemPath(environ)` is the system's own directory for them. Not synced, and one a crash leaves is the caller's to remove.
 - `TempFile` (`tempFile(io, parent, options)`, `TempFile.Options`, `TempFile.CreateError`, `TempFile.RemoveError`): a temporary file open for reading and writing, private and named the same way. `unnamedFile(io, parent)` (`TempFile.unnamed`, `TempFile.UnnamedError`) is one with no name, gone once it is closed, after a crash too.
 
+- `openOrCreate(io, dir, sub_path, options)` (`OpenOrCreateOptions`, `OpenOrCreateError`): opens a file for writing, or makes it, truncating nothing, for a file that several processes share. On macOS one of two that make a name at once through a directory's handle can be told `error.FileNotFound`; that answer is asked for once more, and the second stands. It takes an advisory lock with the open, to wait for or not.
+
 ## [0.10.0] - 2026-12-28
 
 ### Breaking

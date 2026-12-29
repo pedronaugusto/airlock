@@ -216,6 +216,11 @@ else: only names a random temp can have, left untouched long enough that no
 other process is still making them. The age counts from the later of the
 modification and the change time, so a temp given an old file's times stays.
 
+`openOrCreate` opens a file for writing, or makes it, for one that several
+processes share: a log they append to, a lock file. Nothing in it is truncated,
+an advisory lock can be taken with the open, and one of two processes that make
+it at once is not told, as macOS may tell it, that it is not there.
+
 `tempDir` makes a folder and `tempFile` a file for what is thrown away, in the
 directory given (`TempDir.systemPath` is the system's own). Each is its user's
 alone from the call that makes it, mode 0700 and 0600, on Windows an access list

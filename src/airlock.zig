@@ -169,6 +169,15 @@ pub const lock = Lock.take;
 /// What a held `<path>.lock` says of its holder; null when it is not held.
 pub const lockHolder = Lock.heldBy;
 
+const open_mod = @import("open.zig");
+/// Opens a file for writing, or makes it empty: for one several processes
+/// share, which any of them may be the first to make.
+pub const openOrCreate = open_mod.openOrCreate;
+/// How `openOrCreate` opens the file, and what it is made with.
+pub const OpenOrCreateOptions = open_mod.Options;
+/// What `openOrCreate` can fail with.
+pub const OpenOrCreateError = open_mod.Error;
+
 /// A temporary folder, private to its user, and removed with what is in it.
 pub const TempDir = @import("TempDir.zig");
 /// Makes a temporary folder in a directory.
@@ -209,6 +218,7 @@ test {
     _ = Pending;
     _ = Batch;
     _ = Lock;
+    _ = open_mod;
     _ = TempDir;
     _ = TempFile;
     _ = FileId;
