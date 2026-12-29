@@ -304,6 +304,9 @@ Windows the attributes and a reparse point's tag. A path that is not there is
 reads both as `FileNotFound`). `Volume.of` says whether a directory's volume
 is another machine's and names its file system, for a program about to put
 something there that not every volume holds, such as a Unix socket.
+`Volume.space` gives its size in bytes, and two amounts of free space: `free` is
+what no file uses, `available` what the user who asks may take of it, without
+root's reserve and, on Windows, within their quota.
 
 `scan(dir, buffer)` reads a directory's entries, each with the stat `stat`
 gives it, into a buffer the caller owns. On Darwin it reads them in batches

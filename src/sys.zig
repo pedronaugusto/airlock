@@ -1814,6 +1814,110 @@ pub fn volumeOf(io: Io, dir: Handle) VolumeError!VolumeInfo {
     return info;
 }
 
+pub const Space = seam.Space;
+
+pub const SpaceError = VolumeError || error{
+    /// This system, or the simulated disk of a test, has no answer.
+    SpaceUnknown,
+};
+
+/// What the volume `dir` is on holds: `fstatfs`; on Windows the volume's
+/// full size query.
+pub fn spaceOf(io: Io, dir: Handle) SpaceError!Space {
+    if (seam.hookOf(io)) |hook| if (hook.space) |given| {
+        switch (try retrying(io, .statfs, null, notMade, .{})) {
+            .code => |c| if (c != success) return if (is_windows) statFailureNt(c) else statFailure(c),
+            .route => {},
+        }
+        return given;
+    };
+    if (is_windows) return spaceWindows(io, dir);
+    if (is_linux) {
+        var buf: LinuxStatfs = .{ .words = @splat(0) };
+        const e = switch (try retrying(io, .statfs, null, linuxFstatfs, .{ dir, &buf })) {
+            .code => |c| c,
+            .route => return error.SpaceUnknown,
+        };
+        if (e != .SUCCESS) return statFailure(e);
+        return linuxSpace(std.mem.asBytes(&buf.words), .native);
+    }
+    if (!is_darwin and native_os != .freebsd) return error.SpaceUnknown;
+    const Statfs = if (is_darwin) DarwinStatfs else FreebsdStatfs;
+    const raw = if (is_darwin) darwinFstatfs else freebsdFstatfs;
+    var buf: Statfs = std.mem.zeroes(Statfs);
+    const e = switch (try retrying(io, .statfs, null, raw, .{ dir, &buf })) {
+        .code => |c| c,
+        .route => return error.SpaceUnknown,
+    };
+    if (e != .SUCCESS) return statFailure(e);
+    // FreeBSD counts what root's reserve is overdrawn by as less than nothing.
+    return inBlocks(buf.bsize, buf.blocks, buf.bfree, @intCast(@max(buf.bavail, 0)));
+}
+
+/// Stands in for a call whose answer a test gave.
+fn notMade() Code {
+    return success;
+}
+
+fn inBlocks(block: u64, total: u64, free: u64, available: u64) Space {
+    return .{ .total = total *| block, .free = free *| block, .available = @min(available, free) *| block, .block = block };
+}
+
+/// Where Linux's `struct statfs` has the counts, which differs by target.
+const LinuxCounts = struct {
+    /// The type of the sizes of a block.
+    word: type,
+    bsize: usize,
+    frsize: usize,
+    blocks: usize,
+    bfree: usize,
+    bavail: usize,
+
+    /// Every field a 64-bit word, as on the other 64-bit targets.
+    const words: LinuxCounts = .{ .word = u64, .bsize = 8, .blocks = 16, .bfree = 24, .bavail = 32, .frsize = 72 };
+    /// `statfs64` on 32-bit targets, and s390x's `statfs`.
+    const halves: LinuxCounts = .{ .word = u32, .bsize = 4, .blocks = 8, .bfree = 16, .bavail = 24, .frsize = 60 };
+    const mips64: LinuxCounts = .{ .word = u64, .bsize = 8, .frsize = 16, .blocks = 24, .bfree = 32, .bavail = 56 };
+    const mips32: LinuxCounts = .{ .word = u32, .bsize = 4, .frsize = 8, .blocks = 16, .bfree = 24, .bavail = 48 };
+
+    /// The struct `linuxFstatfs` has filled.
+    const native: LinuxCounts = native: {
+        const arch = builtin.target.cpu.arch;
+        const is_mips = arch.isMips();
+        if (@sizeOf(usize) == 4 and @hasField(linux.SYS, "fstatfs64")) break :native if (is_mips) mips32 else halves;
+        if (arch == .s390x) break :native halves;
+        break :native if (is_mips) mips64 else words;
+    };
+};
+
+fn linuxSpace(statfs: *const [128]u8, comptime at: LinuxCounts) Space {
+    const bsize = std.mem.readInt(at.word, statfs[at.bsize..][0..@sizeOf(at.word)], .native);
+    // The unit of the counts, which a file system that has no other leaves out.
+    const frsize = std.mem.readInt(at.word, statfs[at.frsize..][0..@sizeOf(at.word)], .native);
+    return inBlocks(
+        if (frsize != 0) frsize else bsize,
+        std.mem.readInt(u64, statfs[at.blocks..][0..8], .native),
+        std.mem.readInt(u64, statfs[at.bfree..][0..8], .native),
+        std.mem.readInt(u64, statfs[at.bavail..][0..8], .native),
+    );
+}
+
+test "Linux's counts are read where each target has them, in fragments, and never past a u64" {
+    inline for (.{ LinuxCounts.words, LinuxCounts.halves, LinuxCounts.mips64, LinuxCounts.mips32 }) |at| {
+        var statfs: [128]u8 = @splat(0);
+        std.mem.writeInt(at.word, statfs[at.bsize..][0..@sizeOf(at.word)], 65536, .native);
+        std.mem.writeInt(u64, statfs[at.blocks..][0..8], 100, .native);
+        std.mem.writeInt(u64, statfs[at.bfree..][0..8], 30, .native);
+        std.mem.writeInt(u64, statfs[at.bavail..][0..8], 20, .native);
+        try std.testing.expectEqual(Space{ .total = 6553600, .free = 30 * 65536, .available = 20 * 65536, .block = 65536 }, linuxSpace(&statfs, at));
+        std.mem.writeInt(at.word, statfs[at.frsize..][0..@sizeOf(at.word)], 4096, .native);
+        std.mem.writeInt(u64, statfs[at.blocks..][0..8], std.math.maxInt(u64), .native);
+        // A user is never told of more than there is.
+        std.mem.writeInt(u64, statfs[at.bavail..][0..8], 40, .native);
+        try std.testing.expectEqual(Space{ .total = std.math.maxInt(u64), .free = 30 * 4096, .available = 30 * 4096, .block = 4096 }, linuxSpace(&statfs, at));
+    }
+}
+
 /// Whether a name exists in `dir`, by `fstatat` without following links.
 pub fn exists(io: Io, dir: Handle, name: []const u8) StatPathError!bool {
     _ = statIdPath(io, dir, name, false) catch |err| switch (err) {
@@ -3044,6 +3148,31 @@ fn volumeWindows(io: Io, handle: windows.HANDLE) VolumeError!VolumeInfo {
     }
     info.setName(name[0..n]);
     return info;
+}
+
+/// `FILE_FS_FULL_SIZE_INFORMATION`: the first two counts are within the quota
+/// of the user who asks.
+const FullSizeInformation = extern struct {
+    TotalAllocationUnits: i64,
+    CallerAvailableAllocationUnits: i64,
+    ActualAvailableAllocationUnits: i64,
+    SectorsPerAllocationUnit: u32,
+    BytesPerSector: u32,
+};
+
+fn spaceWindows(io: Io, handle: windows.HANDLE) SpaceError!Space {
+    var info: FullSizeInformation = std.mem.zeroes(FullSizeInformation);
+    const status = switch (try retryingNt(io, .statfs, null, ntQueryVolumeClass, .{ handle, std.mem.asBytes(&info), .FullSize })) {
+        .code => |c| c,
+        .route => return error.SpaceUnknown,
+    };
+    if (status != .SUCCESS) return statFailureNt(status);
+    return inBlocks(
+        @as(u64, info.SectorsPerAllocationUnit) * info.BytesPerSector,
+        @intCast(@max(info.TotalAllocationUnits, 0)),
+        @intCast(@max(info.ActualAvailableAllocationUnits, 0)),
+        @intCast(@max(info.CallerAvailableAllocationUnits, 0)),
+    );
 }
 
 /// Windows: a 64-bit hash of the volume's NT device name

@@ -115,6 +115,23 @@ pub const Flush = enum { writeout, barrier, data, full };
 /// volume, as a stat's `dev` holds it, and its owner and group.
 pub const Ownership = struct { device: u64, uid: u32, gid: u32 };
 
+/// How much a volume holds, in bytes, as the system counts it for the one who
+/// asks. The two amounts of free space differ, and which is wanted depends on
+/// the question.
+pub const Space = struct {
+    /// The whole volume; on Windows as much of it as the user's quota allows.
+    total: u64,
+    /// What no file uses, whoever may use it: for a report on the volume.
+    free: u64,
+    /// What the user who asks may still take of it, never more than `free`: for whether
+    /// a file will fit. Without the part a file system keeps for root, which an ordinary
+    /// user cannot write; on Windows within the user's quota. A quota on another system
+    /// is not in it, nor what macOS would delete to make room.
+    available: u64,
+    /// The unit the volume gives space out in: a file takes a whole number of them.
+    block: u64,
+};
+
 /// A file system behind an `Io`, a simulated one, where the calls a hook
 /// lets through are made instead of on the system: every open, create,
 /// rename, link, remove, stat and close through `io`, every sync through
@@ -143,6 +160,8 @@ pub const Hook = struct {
     /// Where a call the hook lets through is made: on the system when
     /// null, through the route otherwise.
     route: ?Route = null,
+    /// What a volume holds, instead of asking for it.
+    space: ?Space = null,
 };
 
 /// The state of the layer that carries a hook.

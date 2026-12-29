@@ -41,6 +41,8 @@ pub const Call = seam.Call;
 pub const Code = seam.Code;
 /// What a plan makes of a call instead of the system.
 pub const Result = seam.Result;
+/// What a volume holds: `Options.space`.
+pub const Space = seam.Space;
 /// Faults by airlock call: the n-th `sync_data`, say.
 pub const Plan = shakedown.Plan(Call, Result);
 
@@ -92,6 +94,10 @@ pub const Options = struct {
     /// POSIX: count this process's open descriptors at every raw call and
     /// keep the most seen, which `Seam.peakDescriptors` gives.
     sample_descriptors: bool = false,
+    /// What `airlock.Volume.space` answers, for any directory: a disk that is
+    /// nearly full. A simulated disk has no size to ask, so over one it is
+    /// `error.SpaceUnknown` without this.
+    space: ?Space = null,
 };
 
 /// One test's hooked `Io`. Must not move once `io` is called; `create`
@@ -169,7 +175,7 @@ pub const Seam = struct {
         };
         s.gate = options.gate;
         s.setPlan(options.plan);
-        s.hook = .{ .ctx = s, .call = decide, .base = fio.io() };
+        s.hook = .{ .ctx = s, .call = decide, .base = fio.io(), .space = options.space };
         // A simulation's handles are not the system's: airlock's calls go
         // through the Io under the FaultIo, its syncs onto its disk.
         if (disk) |fs| s.hook.route = .{ .io = fio.base, .ctx = fs, .flush = simulatedFlush, .ownership = simulatedOwnership };
