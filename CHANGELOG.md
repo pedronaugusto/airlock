@@ -6,14 +6,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Breaking
-
-- `TempDir.CreateError` gains `error.FolderLeft`: `tempDir` (`TempDir.create`) made the folder and could neither open it nor remove it again, so it is still in `parent`, empty. It gave the open's error, and nothing said that a folder was left. A `switch` over the errors gains an arm.
-
-### Fixed
-
-- Windows, on a file system without the POSIX rename and delete: a replace or a removal that fails, and cannot give the read-only file that stays its attribute back, is `error.AccessDenied`, as a sync of such a file is. It gave the first failure alone, with the file left writable.
-
 ## [0.11.0] - 2026-12-29
 
 ### Breaking
@@ -21,6 +13,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `airlock.testing.Call` (`Seam`'s plans, counts and traces) gains `remove_dir`, `set_owner`, `read_link`, `reserve` and `open_beneath`: a `switch` over it gains an arm.
 - `CreateError` (`Pending.CreateError`) gains `error.OwnerNotKept`, which only `Owner.keep` meets, and with it `WriteFileError` (`Pending.WriteFileError`), `WriteFileOrRefuseError` (`Pending.WriteFileOrRefuseError`), `CopyError` (`Pending.CopyError`) and `LockError` (`Lock.Error`), and what `create` (`Pending.create`), `writeFile` (`Pending.writeFile`), `writeFileOrRefuse` (`Pending.writeFileOrRefuse`), `copyFile` (`Pending.copyFile`) and `lock` (`Lock.take`) fail with: a `switch` over the whole set gains an arm.
 - Fields that are not for use: `Pending.staged.given` and `airlock.testing.Seam.hook.space` are new.
+- `TempDir.CreateError` has `error.FolderLeft`: `tempDir` (`TempDir.create`) made the folder and could neither open it nor
+  remove it again, so it is still in `parent`, empty. A `switch` over the errors needs its arm.
 
 ### Added
 
@@ -46,6 +40,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On macOS a name made, linked or renamed into a directory that another process or thread is removing at that moment is `error.FileNotFound`, and `makePath` starts again, as on the other systems. It could be `error.Unexpected`, or `error.BadPathName` from `openOrCreate` and `Root.createFile`.
 - A temp file, a lock or a directory whose name the file system cannot hold is `error.BadPathName`, as std's own calls say it, and no longer `error.Unexpected`.
 - `resolve` on NetBSD answers a link in a directory's place with `error.Escapes`. It was `error.Unexpected`.
+- Windows, on a file system without the POSIX rename and delete: a replace or a removal that fails, and cannot give the
+  read-only file that stays its attribute back, is `error.AccessDenied`, as a sync of such a file is.
 
 ## [0.10.0] - 2026-12-28
 

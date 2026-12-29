@@ -772,6 +772,31 @@ test "Windows: a read-only file the legacy rename cannot replace stays read-only
     }
 }
 
+test "Windows: a read-only file that stays, and cannot be made read-only again, is told" {
+    if (!is_windows) return error.SkipZigTest;
+    const read_only: Io.File.Permissions = @fromBackingInt(1); // FILE_ATTRIBUTE_READONLY
+    // The one call that gives the attribute back, after the second try failed.
+    var unrestored = seam.fail(.set_mode, 1, .ACCESS_DENIED);
+    unrestored.at.nth.after = 2;
+    for ([_]enum { replace, remove }{ .replace, .remove }) |how| {
+        var s: harness.Scratch = .init();
+        defer s.cleanup();
+        _ = try airlock.writeFile(testing.io, s.dir(), "a", "old", .{ .create = .{ .mode = .{ .exact = read_only } } });
+        const h = try Seam.create(testing.allocator, testing.io, .{ .plan = switch (how) {
+            .replace => &.{ seam.always(.win_rename_ex, .NOT_SUPPORTED), seam.fail(.rename, 1, .ACCESS_DENIED), seam.fail(.rename, 2, .SHARING_VIOLATION), unrestored },
+            .remove => &.{ seam.fail(.dispose, 1, .NOT_SUPPORTED), seam.fail(.dispose, 2, .CANNOT_DELETE), seam.fail(.dispose, 3, .SHARING_VIOLATION), unrestored },
+        } });
+        defer h.destroy();
+        const result = switch (how) {
+            .replace => airlock.writeFile(h.io(), s.dir(), "a", "new", .{ .commit = .{ .busy_deadline = .fromNanoseconds(0) } }),
+            .remove => airlock.remove(h.io(), s.dir(), "a", .{ .sync = .{ .level = .none } }),
+        };
+        try testing.expectError(error.AccessDenied, result);
+        try expectContents(&s, "a", "old");
+        try testing.expect((try airlock.stat(testing.io, s.dir(), "a", .{})).attributes & 1 == 0); // FILE_ATTRIBUTE_READONLY
+    }
+}
+
 test "a gate stands a task at the first create of a name until the test lets it go" {
     if (!is_tested_os) return error.SkipZigTest;
     var s: harness.Scratch = .init();
