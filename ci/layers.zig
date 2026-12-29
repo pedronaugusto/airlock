@@ -19,6 +19,8 @@ pub const layers: []const gantry.rules.Layer = &.{
         "src/Volume.zig",
         "src/Scan.zig",
         "src/held.zig",
+        "src/open.zig",
+        "src/reserve.zig",
     } },
     .{ .name = "diagnostics", .patterns = &.{
         "src/diagnostics.zig",
@@ -29,6 +31,13 @@ pub const layers: []const gantry.rules.Layer = &.{
     .{ .name = "operations", .patterns = &.{
         "src/Pending.zig",
         "src/names.zig",
+        "src/tree.zig",
+        "src/beneath.zig",
+        "src/TempFile.zig",
+    } },
+    .{ .name = "folders", .patterns = &.{
+        "src/TempDir.zig",
+        "src/Root.zig",
     } },
     .{ .name = "lock files", .patterns = &.{
         "src/Lock.zig",
@@ -94,5 +103,8 @@ pub const owned: []const gantry.rules.TokenRule = &.{
         "getattrlistbulk",
         "FICLONE",
         "fclonefileat",
+        "readlinkat",
+        "openat2",
+        "fallocate",
     }, .owners = &.{ "src/sys.zig", "bench/primitives.zig", "bench/baseline/**" } },
 };

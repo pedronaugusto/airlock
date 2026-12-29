@@ -18,6 +18,16 @@
       "imports": [
         "airlock"
       ]
+    },
+    "zig build docs -- temporary": {
+      "source": "examples/usage.zig",
+      "region": "temporary",
+      "imports": []
+    },
+    "zig build docs -- beneath": {
+      "source": "examples/usage.zig",
+      "region": "beneath",
+      "imports": []
     }
   }
 }
