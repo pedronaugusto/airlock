@@ -73,6 +73,7 @@ test "a full disk, and a file system that reserves nothing, are told apart" {
 
 test "over a simulated disk nothing is reserved, and nothing changes" {
     const shakedown = @import("shakedown");
+    const harness = @import("testing/harness.zig");
     const sim = try shakedown.Sim.init(testing.allocator, .{ .fs = .{} });
     defer sim.deinit();
     const Run = struct {
@@ -86,5 +87,5 @@ test "over a simulated disk nothing is reserved, and nothing changes" {
             try testing.expectEqual(0, try file.length(io));
         }
     };
-    try testing.expect(sim.run(Run.run, .{sim.io()}) == .finished);
+    try harness.finished(sim.run(Run.run, .{sim.io()}));
 }

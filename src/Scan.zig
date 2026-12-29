@@ -456,6 +456,7 @@ test "a scan of an empty directory gives nothing, and stays finished" {
 
 test "over a simulation a scan reads and stats through the Io, with the device, owner and group the disk keeps" {
     const shakedown = @import("shakedown");
+    const harness = @import("testing/harness.zig");
     const seam = @import("airlock.testing");
     const sim = try shakedown.Sim.init(testing.allocator, .{ .fs = .{ .device = 0x0803, .uid = 501, .gid = 20 } });
     defer sim.deinit();
@@ -490,5 +491,5 @@ test "over a simulation a scan reads and stats through the Io, with the device, 
             try testing.expectEqual(@as(u32, 3), h.count(.stat));
         }
     };
-    try testing.expect(sim.run(Run.run, .{sim.io()}) == .finished);
+    try harness.finished(sim.run(Run.run, .{sim.io()}));
 }

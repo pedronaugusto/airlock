@@ -836,11 +836,7 @@ test "makePath makes a missing directory of the root in the root" {
             try testing.expectEqual(airlock.Made{ .reached = .none, .created = 0 }, try airlock.makePath(h.io(), sub, "/", .{ .sync_existing = true }));
         }
     }.run, .{ sim.io(), testing.allocator });
-    switch (outcome) {
-        .finished => {},
-        .failed => |err| return err,
-        else => return error.TestUnexpectedResult,
-    }
+    try harness.finished(outcome);
 }
 
 test "makePath starts again when a directory vanishes under it" {

@@ -913,5 +913,5 @@ test "over a simulation a cancel planned at a temp's close closes the simulated 
             try testing.expectError(error.BadHandle, fs.flush(handle, .data));
         }
     };
-    try testing.expect(sim.run(Run.run, .{ sim.io(), sim.fs() }) == .finished);
+    try harness.finished(sim.run(Run.run, .{ sim.io(), sim.fs() }));
 }

@@ -2,6 +2,7 @@
 //! (`airlock.testing`): a scratch directory, and the calls a test expects.
 const std = @import("std");
 const Io = std.Io;
+const shakedown = @import("shakedown");
 const seam = @import("airlock.testing");
 
 /// A scratch directory for one test, removed by `cleanup`.
@@ -51,4 +52,16 @@ pub fn expectCalls(s: *seam.Seam, expected: []const seam.Call) !void {
         std.debug.print("calls: {any}\n", .{got});
         return err;
     };
+}
+
+/// A simulation that ran to its end: the error it failed with, or what else ended it, printed.
+pub fn finished(outcome: shakedown.Sim.Outcome) !void {
+    switch (outcome) {
+        .finished => {},
+        .failed => |err| return err,
+        else => {
+            std.debug.print("the simulation ended otherwise: {any}\n", .{outcome});
+            return error.TestUnexpectedResult;
+        },
+    }
 }

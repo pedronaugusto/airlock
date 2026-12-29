@@ -47,7 +47,7 @@ test "over a simulation a replace keeps another user's file theirs, and its perm
             try testing.expectEqual(@as(u32, 501), (try airlock.stat(io, dir, "b", .{})).uid);
         }
     };
-    try testing.expect(sim.run(Run.run, .{sim.io()}) == .finished);
+    try harness.finished(sim.run(Run.run, .{sim.io()}));
 }
 
 test "an owner that may not be given fails the create, with nothing changed" {

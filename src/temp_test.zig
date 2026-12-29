@@ -41,14 +41,17 @@ test "a temporary folder deeper than a path may be long is removed" {
     var t = try airlock.tempDir(io, s.dir(), .{});
     defer t.deinit(io);
     const name: [200]u8 = @splat('d');
-    var deepest = try t.dir().openDir(io, ".", .{});
-    defer deepest.close(io);
-    // Windows takes no path past its limit even through a handle's own.
-    for (0..if (is_windows) 20 else 60) |_| {
-        try deepest.createDir(io, &name, .default_dir);
-        const next = try deepest.openDir(io, &name, .{});
-        deepest.close(io);
-        deepest = next;
+    {
+        var deepest = try t.dir().openDir(io, ".", .{});
+        // Windows moves no directory that holds an open one.
+        defer deepest.close(io);
+        // Windows takes no path past its limit even through a handle's own.
+        for (0..if (is_windows) 20 else 60) |_| {
+            try deepest.createDir(io, &name, .default_dir);
+            const next = try deepest.openDir(io, &name, .{});
+            deepest.close(io);
+            deepest = next;
+        }
     }
     try t.remove(io);
     try testing.expectEqual(0, (try s.entries("")).count);

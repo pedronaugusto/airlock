@@ -333,7 +333,7 @@ test "beneath a root on a simulated disk" {
             try testing.expectError(error.Escapes, root.createFile(io, .init("out"), .{}));
         }
     };
-    try testing.expect(sim.run(Run.run, .{sim.io()}) == .finished);
+    try harness.finished(sim.run(Run.run, .{sim.io()}));
 }
 
 test "whatever the links in a folder say, a path reaches what the system would, inside, or nothing" {
