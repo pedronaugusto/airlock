@@ -120,6 +120,6 @@ pub fn remove(t: *TempDir, io: Io) RemoveError!void {
 pub fn deinit(t: *TempDir, io: Io) void {
     const protection = io.swapCancelProtection(.blocked);
     defer _ = io.swapCancelProtection(protection);
-    // glint-ignore: Z026 -- a deinit has nobody to tell, and its doc sends who needs to know to `remove`
+    // A deinit has nobody to tell, and its doc sends who needs to know to `remove`
     t.remove(io) catch t.keep(io);
 }

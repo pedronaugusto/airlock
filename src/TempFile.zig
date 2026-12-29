@@ -125,6 +125,6 @@ fn removeName(t: *TempFile, io: Io) RemoveError!void {
 pub fn deinit(t: *TempFile, io: Io) void {
     const protection = io.swapCancelProtection(.blocked);
     defer _ = io.swapCancelProtection(protection);
-    // glint-ignore: Z026 -- a deinit has nobody to tell, and its doc sends who needs to know to `remove`
+    // A deinit has nobody to tell, and its doc sends who needs to know to `remove`
     t.remove(io) catch t.keep(io);
 }

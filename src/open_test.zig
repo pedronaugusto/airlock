@@ -3,7 +3,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const testing = std.testing;
-const Io = std.Io;
 const shakedown = @import("shakedown");
 const airlock = @import("airlock.zig");
 const harness = @import("testing/harness.zig");

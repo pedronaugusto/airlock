@@ -374,7 +374,7 @@ fn fuzzLinks(_: void, c: *shakedown.Case) !void {
         const direct = f.root().stat(io, .init(path), options);
         if (walked) |w| try testing.expectEqual(w.inode, (try direct).inode) else |err| try testing.expectError(err, direct);
     }
-    // glint-ignore: Z026 -- a path that reaches nothing is held to its error above, and has no file to look for
+    // A path that reaches nothing is held to its error above, and has no file to look for
     const found = walked catch return;
     // What the system finds by the same path: it is let out, and this did not go.
     if (airlock.stat(io, f.dir, path, options)) |same| {
