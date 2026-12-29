@@ -271,7 +271,8 @@ const max_links = 40;
 /// The path, relative to `dir` as `dest` is, of what `dest` leads to: `dest`
 /// itself where it is no link, else one written into `buffer`. Each link's
 /// target takes the link's place in the path that led to it, so the system
-/// reads a `..` in it as it would following the link.
+/// reads a `..` in it as it would following the link (on Windows as
+/// `behindRealPath` says).
 fn followLinks(io: Io, dir: Io.Dir, dest: []const u8, buffer: []u8) CreateError![]const u8 {
     var path = dest;
     for (0..max_links + 1) |_| {
@@ -295,10 +296,43 @@ fn followLinks(io: Io, dir: Io.Dir, dest: []const u8, buffer: []u8) CreateError!
             path = buffer[0..target.len];
         } else {
             if (path.ptr != buffer.ptr) @memcpy(buffer[0..start], path[0..start]);
-            path = buffer[0 .. start + target.len];
+            path = if (is_windows and start != 0 and goesBack(target))
+                try behindRealPath(io, dir, buffer, start, target.len)
+            else
+                buffer[0 .. start + target.len];
         }
     }
     return error.SymLinkLoop;
+}
+
+fn goesBack(target: []const u8) bool {
+    var components: paths.Components = .{ .path = target, .at = 0, .end = target.len };
+    while (components.next()) |name| if (std.mem.eql(u8, name, "..")) return true;
+    return false;
+}
+
+/// Windows: the link's target, the `len` bytes past `start` in `buffer`, put
+/// behind the real path of the directory the link is in, which the bytes before
+/// `start` name. A `..` in a path is taken away with the name before it there, by
+/// the text alone, and where that name is a link the directory above is another.
+fn behindRealPath(io: Io, dir: Io.Dir, buffer: []u8, start: usize, len: usize) CreateError![]const u8 {
+    const kept = buffer.len - len;
+    @memmove(buffer[kept..], buffer[start..][0..len]);
+    const holder: Io.Dir = .{ .handle = try sys.openDir(io, dir.handle, paths.parentPath(buffer[0..start], start)) };
+    defer sys.release(io, holder.handle);
+    var end = holder.realPath(io, buffer[0..kept]) catch |err| return switch (err) {
+        // A volume with no letter and no folder it is mounted on has no path.
+        error.OperationUnsupported, error.UnrecognizedVolume => error.NoDevice,
+        error.FileSystem => error.InputOutput,
+        else => |e| e,
+    };
+    if (end == 0 or !paths.isSeparator(buffer[end - 1])) {
+        if (end == kept) return error.NameTooLong;
+        buffer[end] = '\\';
+        end += 1;
+    }
+    @memmove(buffer[end..][0..len], buffer[kept..]);
+    return buffer[0 .. end + len];
 }
 
 /// Gives the open temp the owner and group of the file it replaces, or what

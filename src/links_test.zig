@@ -49,20 +49,23 @@ test "a link's target is replaced through every link to it, and the links stay" 
 }
 
 test "a target relative to a directory that is itself reached by a link is found as the system finds it" {
-    if (is_windows) return error.SkipZigTest;
     var s: harness.Scratch = .init();
     defer s.cleanup();
     const io = testing.io;
     try s.dir().createDirPath(io, "real/inner");
     try s.write("real/conf", "old");
     try s.write("conf", "not this one");
-    try s.dir().symLink(io, "real/inner", "way", .{ .is_directory = true });
+    s.dir().symLink(io, "real/inner", "way", .{ .is_directory = true }) catch |err| switch (err) {
+        error.PermissionDenied, error.AccessDenied => return if (is_windows) error.SkipZigTest else err,
+        else => |e| return e,
+    };
     // `..` of `way` is `real`, not the scratch directory.
     try link(s.dir(), "../conf", "real/inner/link");
     try follow(io, s.dir(), "way/link", "new");
     var buffer: [16]u8 = undefined;
     try testing.expectEqualStrings("new", s.read("real/conf", &buffer).?);
     try testing.expectEqualStrings("not this one", s.read("conf", &buffer).?);
+    try testing.expectEqual(Io.File.Kind.sym_link, try kindOf(s.dir(), "real/inner/link"));
 }
 
 test "an absolute target is replaced, and one that is not there is made" {
