@@ -52,9 +52,10 @@ pub fn systemPath(environ: *const std.process.Environ.Map) ?[]const u8 {
 
 /// Makes a folder in `parent`, which is borrowed until it ends. Only its user
 /// may enter it, from the call that makes it: mode 0700, on Windows an access
-/// list of its own, which what is made inside inherits. Its name has 128 bits
-/// from `Io.randomSecure`; without entropy there is no folder. End it with
-/// `deinit`, `remove` or `keep`.
+/// list of its own, which what is made inside inherits. On macOS a `parent` with
+/// an access list that is inherited gives it to the folder too, as to any other
+/// made there. Its name has 128 bits from `Io.randomSecure`; without entropy
+/// there is no folder. End it with `deinit`, `remove` or `keep`.
 pub fn create(io: Io, parent: Io.Dir, options: Options) CreateError!TempDir {
     if (options.prefix.len > Staged.max_prefix or paths.baseStart(options.prefix) != 0) return error.BadPathName;
     var draws: u32 = 0;

@@ -66,8 +66,15 @@ beside that name. Both take the directory they are made in, since only the progr
   level down and not empty is renamed up into the folder being removed and is met there on the next pass. A tree of any depth so
   takes two open directories and two listings, no memory, and one rename for each directory below the first level.
 - **Nothing is promised about a crash.** A folder may be left, whole or in part, and nothing in it says whether it is
-  still in use, so there is no prune for folders. A named file left has a random temp's name, which `pruneTemps` takes; an
-  unnamed one has lost its name before the call returns (on Windows it is marked for deletion), and the system frees it.
+  still in use, so there is no prune for folders. A file left has a random temp's name, which `pruneTemps` takes. An
+  unnamed one has lost its name before the call returns (on Windows it is marked for deletion), and the system frees it; a kill
+  before that, or a power cut that kept the name's making and lost its removal, leaves it under such a name.
+- **An unnamed file is made with a name on every system.** Linux could make it without one (`O_TMPFILE`), where the file system
+  does: there would be two ways, and the one with a name would be there still.
+- **A name is a prefix and 26 characters, with no ending of the caller's.** The whole pattern is what `pruneTemps` knows a
+  leftover by. A program that needs a file called `x.json` makes it in a `TempDir`, under that very name.
+- **On macOS an inherited access list comes on top of the mode**, as for every file and folder made there. The system's own
+  temporary folder has none.
 
 ## Beneath a root
 
@@ -86,8 +93,18 @@ extractor; `Root` follows those that stay inside, for a program whose tree has l
   forbids it, a rename that disturbs it and a path it refuses all come to the walk, which says what was wrong.
 - **The last name is opened without following**, after its link was walked, so one put there in between is an error and not
   a way out. A file that may be there or not is opened, else created exclusively, and again a few times: a plain create follows
-  a link on every system.
-- A directory moved out of the root while a call is in it is not noticed, as nowhere.
+  a link on every system. On Windows both are airlock's own calls, since std's follow a link where they create, and open the
+  reparse point of a cloud or deduplicated file in place of the file.
+- **A file that replaces a link takes nothing from what the link leads to.** `airlock.writeFile` gives it the permissions of
+  that file; `Root.writeFile` does not, as it may be outside.
+- **What is not there:** permissions and owners set by a path, a whole file read into memory, and locks. The first follow a link
+  on some systems, the others need no path; all are std's on the file `openFile` gives. `resolve` gives a directory and a name for
+  any other call.
+- **As in Go's `os.Root` and `cap-std`:** a mount point inside is entered, an absolute target is outside, and opening a FIFO waits
+  for its other end. A separator after a file's name is passed over, where a system may say it is no directory.
+- **Each directory on the way is opened to be read** (where `openat2` answers, only the last), so one that may be entered and
+  not read is `error.AccessDenied`, as in Go.
+- A directory moved out of the root while a call is in it is not noticed.
 
 ## aegis types, contracts and the sites kept raw
 
@@ -277,7 +294,8 @@ refusal records, without fabricated latencies.
   group could not be kept, who was in it is among the others now and some of the others are in the new one, so an inherited
   mode gives both what both had. Owner and permissions are metadata, durable at `full`.
 - **Writing through a link is a path worked out first.** `CreateOptions.links` asks for a buffer, and the target's path goes there as if the
-  caller had named it: the temp, the directory sync, a batch and a retry then know nothing of links.
+  caller had named it: the temp, the directory sync, a batch and a retry then know nothing of links. On Windows a target with
+  `..` goes behind the real path of the link's directory: std's paths there lose a `..` with the name before it, by the text.
 - **A file that several processes open or make** (`openOrCreate`) is created plainly and, on `FileNotFound`, once more: on
   macOS one of two processes that create a name at once through a directory's handle can be told that, and the
   file is there when it asks again. The second answer stands. It never truncates and is not exclusive, since for both the other

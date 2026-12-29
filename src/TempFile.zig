@@ -2,8 +2,10 @@
 //! under none, for bytes that are thrown away. One that will get a name is a
 //! `Pending`, which is written beside that name.
 //!
-//! Nothing in it is synced. After a crash a named one may be left, whole or in
-//! part, under a name `pruneTemps` removes by its prefix; an unnamed one never is.
+//! Nothing in it is synced. After a crash one may be left, whole or in part, under
+//! a name `pruneTemps` removes by its prefix; an unnamed one, whose prefix is `.`,
+//! only by a kill in the moment it has a name, or by a power cut that lost the
+//! removal of the name and kept its making.
 const std = @import("std");
 const builtin = @import("builtin");
 const Io = std.Io;
@@ -63,9 +65,9 @@ pub fn create(io: Io, parent: Io.Dir, options: Options) CreateError!TempFile {
 }
 
 /// A file with no name, made in `parent` and open for reading and writing: the
-/// caller closes it, and its bytes are gone, after a crash too. Its name is
-/// removed before the call returns; on Windows it is marked for deletion, cannot
-/// be opened, and goes with the handle.
+/// caller closes it, and its bytes are gone with it, as they are when the process
+/// ends. Its name is removed before the call returns; on Windows it is marked for
+/// deletion, cannot be opened, and goes with the handle.
 pub fn unnamed(io: Io, parent: Io.Dir) UnnamedError!Io.File {
     var t = try create(io, parent, .{});
     t.removeName(io) catch |err| {
