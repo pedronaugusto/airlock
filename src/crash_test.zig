@@ -243,12 +243,12 @@ pub const Operation = struct {
 /// whatever its holder file came back as, and no second lock is taken.
 fn checkLock(io: Io, gpa: std.mem.Allocator, path: []const u8, committed: bool) !void {
     const cwd = Io.Dir.cwd();
-    const held = try airlock.lockHolder(io, cwd, path) orelse return;
-    if (committed) return error.LockLeft;
-    if (held.pid) |pid| try testing.expect(pid != 0);
     // airlock's own calls onto the recovered disk, as `recover` makes them.
     const h = try Seam.create(gpa, io, .{ .trace = .off });
     defer h.destroy();
+    const held = try airlock.lockHolder(h.io(), cwd, path) orelse return;
+    if (committed) return error.LockLeft;
+    if (held.pid) |pid| try testing.expect(pid != 0);
     try testing.expectError(error.LockHeld, airlock.lock(h.io(), cwd, path, .{}));
 }
 
