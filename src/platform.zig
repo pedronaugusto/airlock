@@ -384,6 +384,18 @@ pub fn openFileSync(io: Io, dir: sys.Handle, sub_path: []const u8, busy: Io.Dura
     return openFileFor(io, dir, sub_path, .sync, busy);
 }
 
+/// Windows: `name` in `dir` opened or made as `how` says, a link never followed,
+/// tried again for a while where another process holds the file, as std does.
+pub fn openHere(io: Io, dir: sys.Handle, name: []const u8, how: sys.OpenHere) sys.OpenFileError!sys.Handle {
+    var backoff: Backoff = .start(io, default_busy_deadline);
+    while (true) {
+        return sys.openHereWindows(io, dir, name, how) catch |err| switch (err) {
+            error.FileBusy => if (try backoff.wait(io)) continue else return error.FileBusy,
+            else => |e| return e,
+        };
+    }
+}
+
 /// Windows: the file at `sub_path` in `dir` opened for `purpose`, tried again
 /// while another process holds it, until `busy` runs out.
 pub fn openFileFor(io: Io, dir: sys.Handle, sub_path: []const u8, purpose: sys.OpenFor, busy: Io.Duration) sys.OpenFileError!sys.Handle {

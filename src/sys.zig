@@ -870,8 +870,8 @@ pub const OpenDirNoFollowError = OpenDirError || error{
 };
 
 /// `openDir` of one name in `dir`, but a link there is refused, never
-/// entered: `O_NOFOLLOW` on POSIX (`ELOOP`, or `EMLINK` on FreeBSD), and on
-/// Windows the reparse point itself opened and its tag read. Any other
+/// entered: `O_NOFOLLOW` on POSIX (`ELOOP`, `EMLINK` on FreeBSD, `EFTYPE` on
+/// NetBSD), and on Windows the reparse point itself opened and its tag read. Any other
 /// reparse point (a cloud placeholder) is the directory it is.
 pub fn openDirNoFollow(io: Io, dir: Handle, name: []const u8) OpenDirNoFollowError!Handle {
     if (is_windows) return openDirNoFollowWindows(io, dir, name);
@@ -919,6 +919,8 @@ fn openDirNoFollowPosix(io: Io, dir: Handle, name: []const u8) OpenDirNoFollowEr
 }
 
 fn noFollowFailure(e: posix.E) OpenDirNoFollowError {
+    // NetBSD's word for `O_NOFOLLOW` meeting a link.
+    if (native_os == .netbsd) if (e == .FTYPE) return error.IsLink;
     return switch (e) {
         .LOOP => error.IsLink,
         // FreeBSD's word for `O_NOFOLLOW` meeting a link.
@@ -1045,8 +1047,6 @@ pub fn symLink(io: Io, target: []const u8, dir: Handle, name: []const u8, kind: 
     };
 }
 
-/// The number the OS gives a volume: the device on POSIX, the serial number on
-/// Windows. Not interchangeable with `DeviceId`, which is a hash of a name.
 pub const ReadLinkError = Io.Dir.ReadLinkError;
 
 fn readlinkatRaw(dir: posix.fd_t, path: [*:0]const u8, buffer: []u8, len: *usize) posix.E {
@@ -1089,6 +1089,8 @@ fn readLinkPosix(io: Io, dir: Handle, name: []const u8, buffer: []u8) ReadLinkEr
     };
 }
 
+/// The number the OS gives a volume: the device on POSIX, the serial number on
+/// Windows. Not interchangeable with `DeviceId`, which is a hash of a name.
 pub const VolumeId = aegis_id.Id(VolumeTag, u64);
 const VolumeTag = struct {};
 
@@ -1953,8 +1955,8 @@ test "Linux's counts are read where each target has them, in fragments, and neve
 }
 
 pub const ReserveError = Io.File.StatError || error{
-    /// The volume has not that much left for this user: nothing more was
-    /// reserved.
+    /// The volume has not that much left for this user. A Linux file system
+    /// may have taken a part of it.
     NoSpaceLeft,
     /// A quota has not.
     DiskQuota,
@@ -2221,12 +2223,12 @@ fn ntCreate(
     disposition: windows.FILE.CREATE_DISPOSITION,
     options: windows.FILE.MODE,
 ) windows.NTSTATUS {
-    return ntCreateAs(handle, access, root, name, attributes, share, disposition, options, .shared);
+    return ntCreateAs(handle, access, root, name, attributes, share, disposition, options, .shared, .{});
 }
 
 /// `NtCreateFile` on `name` relative to `root` (`root` itself when `name`
-/// is empty). What it creates is `private` through its first access list:
-/// one set afterwards would leave a moment to open it in.
+/// is empty), looked up as `lookup` says. What it creates is `private` through
+/// its first access list: one set afterwards would leave a moment to open it in.
 fn ntCreateAs(
     handle: *windows.HANDLE,
     access: windows.ACCESS_MASK,
@@ -2237,6 +2239,7 @@ fn ntCreateAs(
     disposition: windows.FILE.CREATE_DISPOSITION,
     options: windows.FILE.MODE,
     privacy: Privacy,
+    lookup: windows.OBJECT.ATTRIBUTES.Flags,
 ) windows.NTSTATUS {
     var nt: windows.UNICODE_STRING = .init(&.{});
     var absolute = false;
@@ -2249,6 +2252,7 @@ fn ntCreateAs(
     const attr: windows.OBJECT.ATTRIBUTES = .{
         .RootDirectory = if (absolute) null else root,
         .ObjectName = &nt,
+        .Attributes = lookup,
         // safe: the kernel copies the descriptor and never writes through the pointer
         .SecurityDescriptor = if (privacy == .private) @constCast(&private_security) else null,
     };
@@ -2476,8 +2480,9 @@ fn makeDirWindows(io: Io, root: windows.HANDLE, name: []const u8, privacy: Priva
         &handle,                                  access,
         root,                                     name,
         windows.FILE.ATTRIBUTE{ .NORMAL = true }, windows.FILE.SHARE.VALID_FLAGS,
-        windows.FILE.CREATE_DISPOSITION.CREATE,   windows.FILE.MODE{ .DIRECTORY_FILE = true, .IO = .SYNCHRONOUS_NONALERT },
-        privacy,
+        // As in `createTempWindows`: a link at the name collides, and what it leads to is not made.
+        windows.FILE.CREATE_DISPOSITION.CREATE,   windows.FILE.MODE{ .DIRECTORY_FILE = true, .IO = .SYNCHRONOUS_NONALERT, .OPEN_REPARSE_POINT = true },
+        privacy,                                  windows.OBJECT.ATTRIBUTES.Flags{},
     })) {
         .code => |c| c,
         .route => |route| return dirOf(root).createDir(route.io, name, .default_dir),
@@ -2699,7 +2704,7 @@ fn createTempWindows(io: Io, root: windows.HANDLE, name: []const u8, read: bool,
         // The name's own reparse point collides: without this a create at a link makes the
         // link's target, where `O_EXCL` never follows one.
         windows.FILE.CREATE_DISPOSITION.CREATE,   windows.FILE.MODE{ .NON_DIRECTORY_FILE = true, .IO = .SYNCHRONOUS_NONALERT, .OPEN_REPARSE_POINT = true },
-        privacy,
+        privacy,                                  windows.OBJECT.ATTRIBUTES.Flags{},
     })) {
         .code => |c| c,
         .route => |route| return createTempRouted(route, root, name, .default_file, read),
@@ -2710,6 +2715,53 @@ fn createTempWindows(io: Io, root: windows.HANDLE, name: []const u8, read: bool,
         .DELETE_PENDING => error.Busy,
         else => openFailureNt(status),
     };
+}
+
+/// What `openHereWindows` opens a file for, and whether it makes it.
+pub const OpenHere = struct { read: bool, write: bool, allow_directory: bool = false, create: bool = false };
+
+/// The status of an open that may meet no link and met one,
+/// `STATUS_REPARSE_POINT_ENCOUNTERED`, which std does not name.
+const reparse_point_encountered: u32 = 0xC000050B;
+
+/// One name in `dir` opened, or with `create` made where nothing is there,
+/// with std's access and sharing and a link never followed: opened, a link is
+/// `error.SymLinkLoop`, and made, `error.PathAlreadyExists`. std follows a link
+/// where it creates, and opens a file behind any other reparse point (a cloud
+/// placeholder, a deduplicated file) as the reparse point when it is told not
+/// to follow links, which is not its contents.
+pub fn openHereWindows(io: Io, dir: windows.HANDLE, name: []const u8, how: OpenHere) OpenFileError!windows.HANDLE {
+    const access: windows.ACCESS_MASK = .{
+        .STANDARD = .{ .SYNCHRONIZE = true },
+        .GENERIC = .{ .WRITE = how.write, .READ = how.read },
+        // A stat asks for it, and the right to write alone does not hold it.
+        .SPECIFIC = .{ .FILE = .{ .READ_ATTRIBUTES = true } },
+    };
+    const disposition: windows.FILE.CREATE_DISPOSITION = if (how.create) .CREATE else .OPEN;
+    var handle: windows.HANDLE = windows.INVALID_HANDLE_VALUE;
+    const status = switch (try retryingNt(io, if (how.create) .create_temp else .open_file, name, ntCreateAs, .{
+        &handle,                                  access,
+        dir,                                      name,
+        windows.FILE.ATTRIBUTE{ .NORMAL = true }, windows.FILE.SHARE.VALID_FLAGS,
+        disposition,                              windows.FILE.MODE{ .NON_DIRECTORY_FILE = !how.allow_directory, .IO = .SYNCHRONOUS_NONALERT, .OPEN_REPARSE_POINT = how.create },
+        Privacy.shared,                           windows.OBJECT.ATTRIBUTES.Flags{ .DONT_REPARSE = !how.create },
+    })) {
+        .code => |c| c,
+        .route => |route| return if (how.create)
+            createTempRouted(route, dir, name, .default_file, how.read) catch |err| switch (err) {
+                error.Busy => error.FileBusy,
+                else => |e| e,
+            }
+        else
+            (try dirOf(dir).openFile(route.io, name, .{
+                .mode = if (!how.write) .read_only else if (how.read) .read_write else .write_only,
+                .allow_directory = how.allow_directory,
+                .follow_symlinks = false,
+            })).handle,
+    };
+    if (status == .SUCCESS) return handle;
+    if (@backingInt(status) == reparse_point_encountered) return error.SymLinkLoop;
+    return openFailureNt(status);
 }
 
 pub const SetTimesError = OpenFileError || Io.Dir.SetTimestampsError;

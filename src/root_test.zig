@@ -196,9 +196,43 @@ test "createFile asks again when another makes the file first, and not for ever"
     const h = try Seam.create(testing.allocator, testing.io, .{});
     defer h.destroy();
     const io = h.io();
-    try h.fio.setPlan(&.{.{ .at = .{ .nth = .{ .call = .dirCreateFile, .n = 1 } }, .fault = .{ .fail = error.PathAlreadyExists } }});
-    (try f.root().createFile(io, .init("late"), .{})).close(io);
-    try testing.expectEqual(2, h.fio.count(.dirCreateFile));
+    // Made by airlock's own call on Windows, and by std's elsewhere.
+    if (is_windows) {
+        h.setPlan(&.{seam.fail(.create_temp, 1, .OBJECT_NAME_COLLISION)});
+        (try f.root().createFile(io, .init("late"), .{})).close(io);
+        try testing.expectEqual(2, h.count(.create_temp));
+        h.setPlan(&.{seam.always(.create_temp, .OBJECT_NAME_COLLISION)});
+    } else {
+        try h.fio.setPlan(&.{.{ .at = .{ .nth = .{ .call = .dirCreateFile, .n = 1 } }, .fault = .{ .fail = error.PathAlreadyExists } }});
+        (try f.root().createFile(io, .init("late"), .{})).close(io);
+        try testing.expectEqual(2, h.fio.count(.dirCreateFile));
+        try h.fio.setPlan(&.{.{ .at = .{ .nth = .{ .call = .dirCreateFile, .n = 1 } }, .fault = .{ .fail = error.PathAlreadyExists }, .times = 0 }});
+    }
+    try testing.expectError(error.PathAlreadyExists, f.root().createFile(io, .init("later"), .{}));
+}
+
+test "a file made only where nothing is there is not made where a link there leads" {
+    var f: Folder = try .init();
+    defer f.deinit();
+    const io = testing.io;
+    try f.link("../new", "out", false);
+    try testing.expectError(error.PathAlreadyExists, f.root().createFile(io, .init("out"), .{ .exclusive = true }));
+    try testing.expectError(error.FileNotFound, f.scratch.dir().statFile(io, "new", .{}));
+    // Nor a directory.
+    try f.link("../dir", "way", true);
+    try testing.expectError(error.FileNotFound, airlock.makePath(io, f.dir, "way", .{}));
+    try testing.expectError(error.FileNotFound, f.scratch.dir().statFile(io, "dir", .{}));
+}
+
+test "a file opened with a lock holds it, and one another holds is WouldBlock" {
+    var f: Folder = try .init();
+    defer f.deinit();
+    const io = testing.io;
+    const root = f.root();
+    const held = try root.createFile(io, .init("lock"), .{ .lock = .exclusive });
+    defer held.close(io);
+    try testing.expectError(error.WouldBlock, root.openFile(io, .init("lock"), .{ .mode = .read_write, .lock = .exclusive, .lock_nonblocking = true }));
+    try testing.expectError(error.WouldBlock, root.createFile(io, .init("lock"), .{ .lock = .exclusive, .lock_nonblocking = true }));
 }
 
 test "the rest of the interface acts on the name in the folder, a link there as a link" {

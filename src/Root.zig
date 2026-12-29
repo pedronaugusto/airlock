@@ -20,6 +20,7 @@ const builtin = @import("builtin");
 const Io = std.Io;
 const aegis = @import("aegis");
 const sys = @import("sys.zig");
+const platform = @import("platform.zig");
 const beneath = @import("beneath.zig");
 const names = @import("names.zig");
 const tree = @import("tree.zig");
@@ -44,7 +45,9 @@ pub const Path = aegis.input.Untrusted([]const u8);
 /// What a path can fail with, whatever is then done with it.
 pub const ResolveError = beneath.ResolveError;
 
-const is_windows = builtin.target.os.tag == .windows;
+const native_os = builtin.target.os.tag;
+const is_windows = native_os == .windows;
+const is_bsd = native_os == .freebsd or native_os == .netbsd;
 /// A directory's own name in itself.
 const itself = if (is_windows) "" else ".";
 
@@ -68,17 +71,53 @@ pub fn openFile(root: Root, io: Io, path: Path, options: Io.Dir.OpenFileOptions)
 }
 
 /// The file `name` in `dir`, a link never followed: one that took its place
-/// since the walk is an error.
+/// since the walk is `error.SymLinkLoop`.
 fn openLast(io: Io, dir: Io.Dir, name: []const u8, options: Io.Dir.OpenFileOptions) OpenFileError!Io.File {
     try sys.stdTakes(name);
+    if (is_windows) {
+        const handle = try platform.openHere(io, dir.handle, name, .{
+            .read = options.isRead(),
+            .write = options.isWrite(),
+            .allow_directory = options.allow_directory and !options.isWrite(),
+        });
+        return locked(io, .{ .handle = handle, .flags = .{ .nonblocking = false } }, options.lock, options.lock_nonblocking);
+    }
     var flags = options;
     flags.follow_symlinks = false;
-    const file = dir.openFile(io, name, flags) catch |err| return sys.stdNamed(err, name);
-    if (!is_windows) return file;
-    // Windows opens the link itself.
+    return dir.openFile(io, name, flags) catch |err| switch (err) {
+        // FreeBSD and NetBSD each have a code of their own for `O_NOFOLLOW`
+        // meeting a link, and std names neither.
+        error.Unexpected => if (!is_bsd) err else if (sys.statPath(io, dir.handle, name, false)) |full|
+            (if (full.kind == .sym_link) error.SymLinkLoop else error.Unexpected)
+        else |asked| switch (asked) {
+            error.Canceled => error.Canceled,
+            // Not known: the open failed either way.
+            else => error.Unexpected,
+        },
+        else => |e| sys.stdNamed(e, name),
+    };
+}
+
+/// `file`, opened a moment ago, once it holds the lock asked for; closed where it does not.
+fn locked(io: Io, file: Io.File, lock: Io.File.Lock, nonblocking: bool) OpenFileError!Io.File {
     errdefer file.close(io);
-    if ((try file.stat(io)).kind == .sym_link) return error.SymLinkLoop;
+    if (lock == .none) return file;
+    if (!nonblocking) {
+        try file.lock(io, lock);
+    } else if (!try file.tryLock(io, lock)) return error.WouldBlock;
     return file;
+}
+
+/// The file `name` in `dir` made: `error.PathAlreadyExists` for whatever is
+/// there, a link too.
+fn makeLast(io: Io, dir: Io.Dir, name: []const u8, options: Io.Dir.CreateFileOptions) OpenFileError!Io.File {
+    if (is_windows) {
+        const handle = try platform.openHere(io, dir.handle, name, .{ .read = options.read, .write = true, .create = true });
+        return locked(io, .{ .handle = handle, .flags = .{ .nonblocking = false } }, options.lock, options.lock_nonblocking);
+    }
+    var fresh = options;
+    fresh.exclusive = true;
+    return dir.createFile(io, name, fresh) catch |err| return sys.stdNamed(err, name);
 }
 
 /// What `createFile` can fail with.
@@ -98,8 +137,6 @@ pub fn createFile(root: Root, io: Io, path: Path, options: Io.Dir.CreateFileOpti
     const name = try walk.run(io, path.readForParse(), if (options.exclusive) .name else .followed);
     if (name.len == 0) return error.IsDir;
     try sys.stdTakes(name);
-    var fresh = options;
-    fresh.exclusive = true;
     var turns: u32 = 0;
     while (true) : (turns += 1) {
         if (!options.exclusive) {
@@ -118,10 +155,10 @@ pub fn createFile(root: Root, io: Io, path: Path, options: Io.Dir.CreateFileOpti
                 else => |e| return e,
             }
         }
-        return walk.dir().createFile(io, name, fresh) catch |err| switch (err) {
+        return makeLast(io, walk.dir(), name, options) catch |err| switch (err) {
             // Another made it since it was asked for.
             error.PathAlreadyExists => if (!options.exclusive and turns + 1 < max_turns) continue else return err,
-            else => |e| return sys.stdNamed(e, name),
+            else => |e| return e,
         };
     }
 }
