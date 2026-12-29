@@ -82,6 +82,9 @@ pub const Call = enum(u8) {
     /// A batch of a directory's entries with their attributes: Darwin
     /// `getattrlistbulk`.
     scan,
+    /// Space reserved for a file: Linux `fallocate(KEEP_SIZE)`, Darwin
+    /// `F_PREALLOCATE`, Windows `FileAllocationInformation`.
+    reserve,
     /// A copy-on-write clone: Linux `FICLONE` into the temp, Darwin
     /// `fclonefileat` under a temp's name.
     clone,

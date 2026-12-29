@@ -209,6 +209,12 @@ pub const stat = stat_mod.stat;
 /// What volume a directory is on: remote or not, and its type's name.
 pub const Volume = @import("Volume.zig");
 
+const reserve_mod = @import("reserve.zig");
+/// Takes room on the volume for a file before its bytes are written.
+pub const reserve = reserve_mod.reserve;
+/// What `reserve` can fail with.
+pub const ReserveError = reserve_mod.Error;
+
 /// One directory's entries with their stats, into a caller's buffer: Darwin
 /// reads them in batches.
 pub const Scan = @import("Scan.zig");
@@ -228,6 +234,7 @@ test {
     _ = FileId;
     _ = stat_mod;
     _ = Volume;
+    _ = reserve_mod;
     _ = Scan;
 }
 

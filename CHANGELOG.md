@@ -8,7 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
-- `airlock.testing.Call` (`Seam`'s plans, counts and traces) gains `remove_dir`, `set_owner` and `read_link`: a `switch` over it gains an arm.
+- `airlock.testing.Call` (`Seam`'s plans, counts and traces) gains `remove_dir`, `set_owner`, `read_link` and `reserve`: a `switch` over it gains an arm.
 - `CreateError` (`Pending.CreateError`), and with it what `create`, `Pending.create`, `writeFile` (`WriteFileError`), `writeFileOrRefuse` (`WriteFileOrRefuseError`), `copyFile` (`CopyError`) and `lock` (`Lock.take`, `Lock.Error`, `LockError`) fail with, gains `error.OwnerNotKept`, which only `Owner.keep` meets: a `switch` over the whole set gains an arm.
 
 ### Added
@@ -19,6 +19,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `CreateOptions.owner` and `CopyOptions.owner` (`Owner`): the owner and group of the file a replace replaces are kept. `keep` gives them or fails with `error.OwnerNotKept` and nothing changed; `keep_if_allowed` gives both, else the group, else neither, and permissions taken from the replaced file then lose what they would give to others: without the group, the bits everyone does not have, and without the owner, set-id. The temp is its owner's alone until it has its group. Not on Windows, where the owner is part of the access list. `process`, as before, is the default.
 - `CreateOptions.links` and `CopyOptions.links` (`Links`): `follow` replaces what a symbolic link at the destination leads to, through at most forty links, with its temp and its directory sync beside the target, and the links stay; a target that is not there is made. The caller's buffer holds the target's path until the pending ends. `replace`, as before, is the default.
 - `Volume.space(io, dir)` (`Volume.Space`, `Volume.SpaceError`): the size of the volume a directory is on, in bytes, what is `free` on it for anyone, and what is `available` to the user who asks: without root's reserve, and on Windows within the user's quota. `airlock.testing`'s `Options.space` gives a test's answer; without it a simulated disk's is `error.SpaceUnknown`.
+- `reserve(io, file, len)` (`ReserveError`): takes room on the volume for the first `len` bytes of an open file, by Linux's `fallocate`, macOS's `F_PREALLOCATE` or Windows' allocation size, with its length and contents unchanged. A volume without the room is `error.NoSpaceLeft` before anything is written, and a file system that reserves nothing `error.ReserveUnsupported`.
 
 ## [0.10.0] - 2026-12-28
 

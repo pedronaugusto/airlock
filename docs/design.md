@@ -283,7 +283,7 @@ refusal records, without fabricated latencies.
 - **Free space is three numbers**, because `free` and what this user may write differ (a reserve for root, a quota on Windows).
   A quota on POSIX is in neither: the call does not say it.
 - **A reservation is the system's or none.** `reserve` never writes zeros in its place, which would cost the write it is to spare; a
-  file system without one is `unsupported`. The file's length stays: what is reserved is not contents.
+  file system without one is an error of its own. The file's length stays: what is reserved is not contents.
 - **Not used:** `O_TMPFILE` (it saves no call, needs `/proc` or a capability, cannot replace a name, and btrfs
   needs another flush after `linkat`) and `syncfs` (it flushes other processes' data and reports errors only
   since Linux 5.8).

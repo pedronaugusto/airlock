@@ -1918,6 +1918,93 @@ test "Linux's counts are read where each target has them, in fragments, and neve
     }
 }
 
+pub const ReserveError = Io.File.StatError || error{
+    /// The volume has not that much left for this user: nothing more was
+    /// reserved.
+    NoSpaceLeft,
+    /// A quota has not.
+    DiskQuota,
+    /// More than a file on this volume may hold.
+    FileTooBig,
+    /// The file is not open for writing.
+    NotOpenForWriting,
+    /// A sealed, immutable or append-only file.
+    PermissionDenied,
+    FileBusy,
+    ReadOnlyFileSystem,
+    InputOutput,
+    /// This system, file system or kind of file reserves nothing.
+    ReserveUnsupported,
+};
+
+fn fallocateRaw(fd: posix.fd_t, len: i64) usize {
+    return linux.fallocate(fd, linux.FALLOC.FL_KEEP_SIZE, 0, len);
+}
+
+/// Darwin's `fstore_t`.
+const DarwinStore = extern struct {
+    flags: u32,
+    posmode: c_int,
+    offset: i64,
+    length: i64,
+    bytesalloc: i64,
+};
+
+fn preallocateRaw(fd: posix.fd_t, store: *DarwinStore) c_int {
+    return std.c.fcntl(fd, std.c.F.PREALLOCATE, store);
+}
+
+/// Takes room for the first `len` bytes of the open file, whose length stays.
+/// Through a route nothing: a simulated disk gives space out as it is written.
+pub fn reserve(io: Io, handle: Handle, len: u64) ReserveError!void {
+    const wanted = std.math.cast(i64, len) orelse return error.FileTooBig;
+    if (wanted == 0) return;
+    if (is_windows) return reserveWindows(io, handle, wanted);
+    if (is_linux) {
+        const e = switch (try retrying(io, .reserve, null, fallocateRaw, .{ handle, wanted })) {
+            .code => |c| c,
+            .route => return,
+        };
+        return if (e == .SUCCESS) {} else reserveFailure(e);
+    }
+    if (!is_darwin) return error.ReserveUnsupported;
+    // Counted from the end of what the file has, all of it or none.
+    var store: DarwinStore = .{ .flags = darwin_allocate_all, .posmode = darwin_from_physical_end, .offset = 0, .length = wanted, .bytesalloc = 0 };
+    if (!isRouted(io)) {
+        var stat = std.mem.zeroes(posix.Stat);
+        const e = errnoOf(fstatRaw(handle, &stat));
+        if (e != .SUCCESS) return statFailure(e);
+        const has = @as(i64, stat.blocks) *| 512;
+        if (has >= wanted) return;
+        store.length = wanted - has;
+    }
+    const e = switch (try retrying(io, .reserve, null, preallocateRaw, .{ handle, &store })) {
+        .code => |c| c,
+        .route => return,
+    };
+    return if (e == .SUCCESS) {} else reserveFailure(e);
+}
+
+const darwin_allocate_all: u32 = 0x4; // F_ALLOCATEALL
+const darwin_from_physical_end: c_int = 3; // F_PEOFPOSMODE
+
+fn reserveFailure(e: posix.E) ReserveError {
+    return switch (e) {
+        .NOSPC => error.NoSpaceLeft,
+        .DQUOT => error.DiskQuota,
+        .FBIG, .OVERFLOW => error.FileTooBig,
+        .BADF => error.NotOpenForWriting,
+        .PERM => error.PermissionDenied,
+        .ACCES => error.AccessDenied,
+        .TXTBSY => error.FileBusy,
+        .ROFS => error.ReadOnlyFileSystem,
+        .IO => error.InputOutput,
+        .NOMEM => error.SystemResources,
+        .OPNOTSUPP, .NOSYS, .NOTTY, .INVAL, .NODEV, .SPIPE => error.ReserveUnsupported,
+        else => posix.unexpectedErrno(e),
+    };
+}
+
 /// Whether a name exists in `dir`, by `fstatat` without following links.
 pub fn exists(io: Io, dir: Handle, name: []const u8) StatPathError!bool {
     _ = statIdPath(io, dir, name, false) catch |err| switch (err) {
@@ -3148,6 +3235,32 @@ fn volumeWindows(io: Io, handle: windows.HANDLE) VolumeError!VolumeInfo {
     }
     info.setName(name[0..n]);
     return info;
+}
+
+/// `FileAllocationInformation`. One smaller than the file cuts it, so it is asked
+/// only for more than the file has.
+fn reserveWindows(io: Io, handle: windows.HANDLE, len: i64) ReserveError!void {
+    const Info = extern struct { AllocationSize: i64 };
+    var info: Info = .{ .AllocationSize = len };
+    if (!isRouted(io)) {
+        var has: windows.FILE.STANDARD_INFORMATION = std.mem.zeroes(windows.FILE.STANDARD_INFORMATION);
+        const asked = ntQueryInfo(handle, std.mem.asBytes(&has), .Standard);
+        if (asked != .SUCCESS) return statFailureNt(asked);
+        if (@max(has.AllocationSize, has.EndOfFile) >= len) return;
+    }
+    const status = switch (try retryingNt(io, .reserve, null, ntSetInfo, .{ handle, std.mem.asBytes(&info), .Allocation })) {
+        .code => |c| c,
+        .route => return,
+    };
+    return switch (status) {
+        .SUCCESS => {},
+        .DISK_FULL => error.NoSpaceLeft,
+        .QUOTA_EXCEEDED => error.DiskQuota,
+        .ACCESS_DENIED => error.NotOpenForWriting,
+        .MEDIA_WRITE_PROTECTED => error.ReadOnlyFileSystem,
+        .INVALID_PARAMETER, .INVALID_DEVICE_REQUEST, .NOT_SUPPORTED, .INVALID_INFO_CLASS => error.ReserveUnsupported,
+        else => if (isDeviceFailureNt(status)) error.InputOutput else windows.unexpectedStatus(status),
+    };
 }
 
 /// `FILE_FS_FULL_SIZE_INFORMATION`: the first two counts are within the quota
