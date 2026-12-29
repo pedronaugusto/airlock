@@ -172,8 +172,8 @@ pub const Owner = enum {
     /// As much of them as this process may give: both, else the group alone,
     /// else neither. Permissions taken from the replaced file (`Mode.inherit`)
     /// then lose what they would give to others than they gave it to: without
-    /// its group, the group's bits everyone does not have too, and without
-    /// its owner the set-id bits.
+    /// its group, the group and everyone else have what both had, and without
+    /// its owner or its group there are no set-id bits.
     keep_if_allowed,
 };
 
@@ -325,13 +325,15 @@ fn giveOwner(p: *Staged, io: Io, owner: Owner, replaced: sys.Full) CreateError!G
 fn granted(inherited: Io.File.Permissions, given: Given) Io.File.Permissions {
     var bits = inherited.toMode();
     if (given.uid == null or given.gid == null) bits &= ~@as(@TypeOf(bits), 0o6000);
-    if (given.gid == null) bits = groupAsOthers(bits);
+    if (given.gid == null) bits = withoutGroup(bits);
     return .fromMode(bits);
 }
 
-/// `bits` with nothing for the group that everyone does not have.
-fn groupAsOthers(bits: std.posix.mode_t) std.posix.mode_t {
-    return bits & (~@as(std.posix.mode_t, 0o070) | ((bits & 0o007) << 3));
+/// `bits` for a file whose group is another now: who was in the old one is among
+/// the others, and some of the others are in the new one, so both have what both had.
+fn withoutGroup(bits: std.posix.mode_t) std.posix.mode_t {
+    const both = (bits >> 3) & bits & 0o007;
+    return (bits & ~@as(std.posix.mode_t, 0o077)) | (both << 3) | both;
 }
 
 /// The staged file at its new address. Its owners bind where they are
@@ -820,7 +822,7 @@ pub fn cloneFrom(p: *Staged, io: Io, src: sys.Handle) (sys.CloneError || sys.Ren
     const others = 0o066; // the group's and everyone's read and write bits
     const source_mode = (try from.stat(io)).permissions;
     // The clone has the process's group until it is given the temp's.
-    const open_to = if (p.given == null) mode.toMode() else groupAsOthers(mode.toMode());
+    const open_to = if (p.given == null) mode.toMode() else withoutGroup(mode.toMode());
     if (source_mode.toMode() & others & ~open_to != 0) return .refused;
     const prefix = p.tempName()[0 .. p.drawn_prefix orelse assert.never("canClone: a clone on Darwin is of a random temp")];
     var draws: u32 = 0;
@@ -1179,7 +1181,10 @@ test "permissions kept without their group or owner give nobody more than they g
         .{ .had = 0o6775, .uid = null, .gid = 1, .gives = 0o775 },
         .{ .had = 0o660, .uid = null, .gid = null, .gives = 0o600 },
         .{ .had = 0o2664, .uid = null, .gid = null, .gives = 0o644 },
-        .{ .had = 0o646, .uid = null, .gid = null, .gives = 0o646 },
+        // Who was in the group and could do less than everyone is one of everyone now.
+        .{ .had = 0o646, .uid = null, .gid = null, .gives = 0o644 },
+        .{ .had = 0o604, .uid = 1, .gid = null, .gives = 0o600 },
+        .{ .had = 0o735, .uid = null, .gid = null, .gives = 0o711 },
     }) |c| {
         const got = granted(.fromMode(c.had), .{ .uid = c.uid, .gid = c.gid });
         try std.testing.expectEqual(c.gives, got.toMode());

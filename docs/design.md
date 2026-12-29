@@ -274,7 +274,8 @@ refusal records, without fabricated latencies.
   and a call that fails there or a silent half would each be wrong for somebody: `keep` fails with nothing changed,
   `keep_if_allowed` keeps what it can. The temp is made for its owner alone, given away, and only then given its
   permissions: the group's bits are for the group the file will have, and a change of owner clears the set-id bits. Where the
-  group could not be kept, an inherited mode gives it no more than everyone has. Owner and permissions are metadata, durable at `full`.
+  group could not be kept, who was in it is among the others now and some of the others are in the new one, so an inherited
+  mode gives both what both had. Owner and permissions are metadata, durable at `full`.
 - **Writing through a link is a path worked out first.** `CreateOptions.links` asks for a buffer, and the target's path goes there as if the
   caller had named it: the temp, the directory sync, a batch and a retry then know nothing of links.
 - **A file that several processes open or make** (`openOrCreate`) is created plainly and, on `FileNotFound`, once more: on
