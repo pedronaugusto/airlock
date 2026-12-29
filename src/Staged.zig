@@ -146,7 +146,8 @@ pub const Mode = union(enum) {
 
 /// What a destination that is a symbolic link stands for.
 pub const Links = union(enum) {
-    /// The name: the link is replaced by the file.
+    /// The name: the link is replaced by the file. The permissions and the owner
+    /// a create takes over are still those of the file the link led to.
     replace,
     /// What it leads to, through every link after it: that file is replaced, in
     /// its own directory, and the links stay. One that leads nowhere has its

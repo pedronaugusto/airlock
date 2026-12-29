@@ -228,7 +228,9 @@ pub const WriteFileError = ResolveError || Pending.WriteFileError;
 
 /// Replaces the file `path` names with `bytes` in one step, as
 /// `airlock.writeFile` does. With `create.links` as `follow` a link there is
-/// followed beneath the root, and the buffer given for it is not used.
+/// followed beneath the root, and the buffer given for it is not used. A link
+/// that is replaced itself gives the file neither permissions nor an owner:
+/// what it leads to may be outside.
 pub fn writeFile(root: Root, io: Io, path: Path, bytes: []const u8, options: Pending.WriteFileOptions) WriteFileError!Pending.Committed {
     var walk = root.walkOf(.{});
     defer walk.close(io);
@@ -236,7 +238,19 @@ pub fn writeFile(root: Root, io: Io, path: Path, bytes: []const u8, options: Pen
     if (name.len == 0) return error.IsDir;
     var inside = options;
     inside.create.links = .replace;
+    if (options.create.links != .follow and try isLink(io, walk.dir(), name)) {
+        if (inside.create.mode == .inherit) inside.create.mode = .default;
+        inside.create.owner = .process;
+    }
     return Pending.writeFile(io, walk.dir(), name, bytes, inside);
+}
+
+fn isLink(io: Io, dir: Io.Dir, name: []const u8) sys.StatPathError!bool {
+    const there = sys.statPath(io, dir.handle, name, false) catch |err| switch (err) {
+        error.FileNotFound => return false,
+        else => |e| return e,
+    };
+    return there.kind == .sym_link;
 }
 
 /// What `symLink` can fail with.

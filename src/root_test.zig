@@ -277,6 +277,26 @@ test "the rest of the interface acts on the name in the folder, a link there as 
     try f.expect(io, "a/f", "af");
 }
 
+test "a link replaced by writeFile gives the file nothing of what it led to outside" {
+    if (is_windows) return error.SkipZigTest;
+    var f: Folder = try .init();
+    defer f.deinit();
+    const io = testing.io;
+    try f.scratch.dir().setFilePermissions(io, "secret", .fromMode(0o600), .{});
+    try f.link("../secret", "out", false);
+    // A new file's, whatever the umask makes of it.
+    (try f.dir.createFile(io, "new", .{})).close(io);
+    const wanted = (try airlock.stat(io, f.dir, "new", .{})).mode;
+    _ = try f.root().writeFile(io, .init("out"), "mine", .{ .create = .{ .owner = .keep } });
+    const now = try airlock.stat(io, f.dir, "out", .{});
+    try testing.expectEqual(.file, now.kind);
+    try testing.expectEqual(wanted, now.mode);
+    // A file's are kept.
+    try f.dir.setFilePermissions(io, "a/f", .fromMode(0o640), .{});
+    _ = try f.root().writeFile(io, .init("a/f"), "mine", .{});
+    try testing.expectEqual(@as(u32, 0o640), (try airlock.stat(io, f.dir, "a/f", .{})).mode & 0o7777);
+}
+
 test "beneath a root on a simulated disk" {
     const sim = try shakedown.Sim.init(testing.allocator, .{ .fs = .{} });
     defer sim.deinit();
