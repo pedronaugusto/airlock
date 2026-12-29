@@ -9,7 +9,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Breaking
 
 - `airlock.testing.Call` (`Seam`'s plans, counts and traces) gains `remove_dir`, `set_owner`, `read_link`, `reserve` and `open_beneath`: a `switch` over it gains an arm.
-- `CreateError` (`Pending.CreateError`), and with it what `create`, `Pending.create`, `writeFile` (`WriteFileError`), `writeFileOrRefuse` (`WriteFileOrRefuseError`), `copyFile` (`CopyError`) and `lock` (`Lock.take`, `Lock.Error`, `LockError`) fail with, gains `error.OwnerNotKept`, which only `Owner.keep` meets: a `switch` over the whole set gains an arm.
+- `CreateError` (`Pending.CreateError`) gains `error.OwnerNotKept`, which only `Owner.keep` meets, and with it `WriteFileError` (`Pending.WriteFileError`), `WriteFileOrRefuseError` (`Pending.WriteFileOrRefuseError`), `CopyError` (`Pending.CopyError`) and `LockError` (`Lock.Error`), and what `create` (`Pending.create`), `writeFile` (`Pending.writeFile`), `writeFileOrRefuse` (`Pending.writeFileOrRefuse`), `copyFile` (`Pending.copyFile`) and `lock` (`Lock.take`) fail with: a `switch` over the whole set gains an arm.
+- Fields that are not for use: `Pending.staged.given` and `airlock.testing.Seam.hook.space` are new.
 
 ### Added
 
@@ -23,6 +24,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Root`: a folder's interface by paths from untrusted input, none of which leads outside it: `openFile`, `createFile`, `openDir`, `makePath`, `stat`, `readLink`, `writeFile`, `symLink`, `hardLink`, `rename`, `renamePreserve`, `remove`, `removeDir`, `removeTree` and `setTimes`. A link inside is followed where the call opens what it leads to; one that leads out, an absolute target included, is `error.Escapes`.
 - `ResolveOptions.links` (`ResolveLinks`): `inside` follows a link in a directory's place while it stays beneath the root, through at most forty; `refuse`, as before, is the default. On Linux `openat2` opens the directory in one call where the kernel has it.
 - `copyFile` and `Pending.copyFrom` clone on Windows where the volume can (ReFS, a Dev Drive): `Copied.by` is `clone`, and `Clone.always` no longer `error.CloneUnsupported` there. A test on Windows that counts or lists calls has a `clone` more for each copy.
+
+### Fixed
+
+- `makePath` on Windows makes no directory where a link that leads nowhere points: the link is a name that is taken, and the call is `error.FileNotFound`, as on every other system.
+- `resolve` on NetBSD answers a link in a directory's place with `error.Escapes`. It was `error.Unexpected`.
 
 ## [0.10.0] - 2026-12-28
 
