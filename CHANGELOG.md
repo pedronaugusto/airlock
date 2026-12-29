@@ -22,6 +22,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `reserve(io, file, len)` (`ReserveError`): takes room on the volume for the first `len` bytes of an open file, by Linux's `fallocate`, macOS's `F_PREALLOCATE` or Windows' allocation size, with its length and contents unchanged. A volume without the room is `error.NoSpaceLeft` before anything is written, and a file system that reserves nothing `error.ReserveUnsupported`.
 - `Root`: a folder's interface by paths from untrusted input, none of which leads outside it: `openFile`, `createFile`, `openDir`, `makePath`, `stat`, `readLink`, `writeFile`, `symLink`, `hardLink`, `rename`, `renamePreserve`, `remove`, `removeDir`, `removeTree` and `setTimes`. A link inside is followed where the call opens what it leads to; one that leads out, an absolute target included, is `error.Escapes`.
 - `ResolveOptions.links` (`ResolveLinks`): `inside` follows a link in a directory's place while it stays beneath the root, through at most forty; `refuse`, as before, is the default. On Linux `openat2` opens the directory in one call where the kernel has it.
+- `copyFile` and `Pending.copyFrom` clone on Windows where the volume can (ReFS, a Dev Drive): `Copied.by` is `clone`, and `Clone.always` no longer `error.CloneUnsupported` there. A test on Windows that counts or lists calls has a `clone` more for each copy.
 
 ## [0.10.0] - 2026-12-28
 

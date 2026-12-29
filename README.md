@@ -277,7 +277,7 @@ extension and spaces before it.
 
 `copyFile` copies a file durably: into a temp next to the destination, as a
 copy-on-write clone where the filesystem makes one (Linux `FICLONE`, Darwin
-`fclonefileat`), else through std's file writer, which on Linux copies in the
+`fclonefileat`, Windows block cloning on ReFS and a Dev Drive), else through std's file writer, which on Linux copies in the
 kernel where it can; then committed, so nothing is under the name until the whole
 copy is. `Copied.by` says which it was, and `clone = .always` refuses a filesystem
 that cannot clone with nothing published. A copy given narrower permissions than
@@ -385,8 +385,7 @@ batch writeouts, barriers, fallbacks and fences, goes through it.
   not decide when.
 - No `O_TMPFILE`. A copy-on-write clone is made only as
   the fast path of a durable copy (`copyFile`, `copyFrom`), never on its own: a clone
-  that is never synced and published is not durable. Windows copies; its
-  block cloning (ReFS, Dev Drive) is not asked for yet. A replace keeps
+  that is never synced and published is not durable. A replace keeps
   the permissions it replaces and, where asked, the owner and group, not extended
   attributes, ACLs or a Windows owner.
 - A replace or a link swap replaces the name, a symbolic link included, unless

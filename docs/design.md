@@ -41,8 +41,9 @@ rename and the mode set it again.
 
 Windows clones on ReFS (`FSCTL_DUPLICATE_EXTENTS_TO_FILE`), into the temp's own
 handle as Linux does. The volume is asked first whether it counts references to
-blocks. The temp is given the source's integrity setting and its sparseness, which
-the request wants equal, and its length; the blocks follow in pieces under 4 GiB, so a
+blocks. A source whose integrity setting is not the temp's is copied: the request
+wants them equal, and to change it takes a handle that may read. The temp is given
+the source's sparseness and its length; the blocks follow in pieces under 4 GiB, so a
 source written meanwhile can be cloned from two moments. Whatever stops it, the temp
 is emptied again and the bytes are copied, and a temp that cannot be emptied is an
 error, since a copy into it would keep the old length.

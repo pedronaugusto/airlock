@@ -289,12 +289,14 @@ test "on Darwin a source open to more than the copy is copied, not cloned" {
 
 test "a refused clone is a copy, and a failed clone publishes nothing" {
     // Only where airlock asks for a clone; elsewhere it copies without asking.
-    if (!is_linux and !is_darwin) return error.SkipZigTest;
+    const is_windows = builtin.target.os.tag == .windows;
+    if (!is_linux and !is_darwin and !is_windows) return error.SkipZigTest;
+    const two_volumes: seam.Code = if (is_windows) .NOT_SAME_DEVICE else .XDEV;
     var tmp = testing.tmpDir(.{ .iterate = true });
     defer tmp.cleanup();
     try source(testing.io, tmp.dir, "src", 5000, 9);
     {
-        const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{seam.always(.clone, .XDEV)} });
+        const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{seam.always(.clone, two_volumes)} });
         defer h.destroy();
         const copied = try airlock.copyFile(h.io(), tmp.dir, "src", tmp.dir, "dst", .{});
         try testing.expectEqual(.copy, copied.by);
@@ -303,7 +305,7 @@ test "a refused clone is a copy, and a failed clone publishes nothing" {
         try testing.expectError(error.CloneUnsupported, airlock.copyFile(h.io(), tmp.dir, "src", tmp.dir, "other", .{ .clone = .always }));
         try testing.expectError(error.FileNotFound, tmp.dir.access(testing.io, "other", .{}));
     }
-    const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{seam.always(.clone, .IO)} });
+    const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{seam.always(.clone, seam.io_error)} });
     defer h.destroy();
     try testing.expectError(error.InputOutput, airlock.copyFile(h.io(), tmp.dir, "src", tmp.dir, "failed", .{}));
     try testing.expectError(error.FileNotFound, tmp.dir.access(testing.io, "failed", .{}));

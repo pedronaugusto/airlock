@@ -3407,15 +3407,136 @@ pub const Cloned = enum { cloned, refused };
 /// A clone that failed for a reason other than a refusal.
 pub const CloneError = OpenFileError || Io.Cancelable;
 
-/// Linux `FICLONE`: `dst`, an empty file, becomes a copy-on-write clone of
-/// `src`, whole. Elsewhere, and through a route, refused.
+/// `dst`, an empty file, becomes a copy-on-write clone of `src`, whole: Linux
+/// `FICLONE`, Windows' block cloning on ReFS. Elsewhere, and through a route,
+/// refused.
 pub fn cloneInto(io: Io, dst: Handle, src: Handle) CloneError!Cloned {
+    if (is_windows) return cloneIntoWindows(io, dst, src);
     if (!is_linux) return .refused;
     const e = switch (try retrying(io, .clone, null, linux.ioctl, .{ dst, ficlone, @as(usize, @bitCast(@as(isize, src))) })) { // safe: a descriptor is a non-negative int
         .code => |c| c,
         .route => return .refused,
     };
     return cloneOutcome(e);
+}
+
+/// Windows clones only on one volume that counts references to blocks (ReFS, a
+/// Dev Drive), and a file whose sectors are checked, or whose holes are kept, only
+/// into one that is the same.
+fn cloneIntoWindows(io: Io, dst: windows.HANDLE, src: windows.HANDLE) CloneError!Cloned {
+    const status = switch (try retryingNt(io, .clone, null, ntCloneInto, .{ dst, src })) {
+        .code => |c| c,
+        .route => return .refused,
+    };
+    if (status == .SUCCESS) return .cloned;
+    // Empty again, for the copy, which would keep a length it does not reach.
+    const emptied = ntSetEnd(dst, 0);
+    if (emptied != .SUCCESS) return if (isDeviceFailureNt(emptied)) error.InputOutput else windows.unexpectedStatus(emptied);
+    if (status == .DISK_FULL) return error.NoSpaceLeft;
+    return if (isDeviceFailureNt(status)) error.InputOutput else .refused;
+}
+
+/// `FILE_SUPPORTS_BLOCK_REFCOUNTING`, of a volume's attributes.
+const windows_block_refcounting: u32 = 0x08000000;
+const fsctl_set_sparse: windows.CTL_CODE = .{ .DeviceType = .FILE_SYSTEM, .Function = 49, .Method = .BUFFERED, .Access = .SPECIAL };
+const fsctl_duplicate_extents: windows.CTL_CODE = .{ .DeviceType = .FILE_SYSTEM, .Function = 209, .Method = .BUFFERED, .Access = .{ .WRITE = true } };
+
+/// `DUPLICATE_EXTENTS_DATA`.
+const DuplicateExtents = extern struct {
+    FileHandle: windows.HANDLE,
+    SourceFileOffset: i64,
+    TargetFileOffset: i64,
+    ByteCount: i64,
+};
+
+/// Every request a clone is made of. `dst` is a handle of airlock's own, whose
+/// requests end before they return; `src`, the caller's, is only asked about.
+fn ntCloneInto(dst: windows.HANDLE, src: windows.HANDLE) windows.NTSTATUS {
+    var volume: extern struct { attributes: u32, max_component: i32, name_bytes: u32, name: [32]u16 } = .{ .attributes = 0, .max_component = 0, .name_bytes = 0, .name = @splat(0) };
+    switch (ntQueryVolumeClass(src, std.mem.asBytes(&volume), .Attribute)) {
+        .SUCCESS, .BUFFER_OVERFLOW => {},
+        else => |s| return s,
+    }
+    if (volume.attributes & windows_block_refcounting == 0) return .NOT_SUPPORTED;
+    var from_id: FileIdInformation = std.mem.zeroes(FileIdInformation);
+    var to_id: FileIdInformation = std.mem.zeroes(FileIdInformation);
+    if (ntQueryInfo(src, std.mem.asBytes(&from_id), .Id) != .SUCCESS or ntQueryInfo(dst, std.mem.asBytes(&to_id), .Id) != .SUCCESS) return .NOT_SUPPORTED;
+    if (from_id.VolumeSerialNumber != to_id.VolumeSerialNumber) return .NOT_SAME_DEVICE;
+    const from = basicInformation(src) orelse return .NOT_SUPPORTED;
+    const to = basicInformation(dst) orelse return .NOT_SUPPORTED;
+    if (from.FileAttributes.INTEGRITY_STREAM != to.FileAttributes.INTEGRITY_STREAM) return .NOT_SUPPORTED;
+    var units: FullSizeInformation = std.mem.zeroes(FullSizeInformation);
+    var length: windows.FILE.STANDARD_INFORMATION = std.mem.zeroes(windows.FILE.STANDARD_INFORMATION);
+    const unit_status = ntQueryVolumeClass(src, std.mem.asBytes(&units), .FullSize);
+    if (unit_status != .SUCCESS) return unit_status;
+    const length_status = ntQueryInfo(src, std.mem.asBytes(&length), .Standard);
+    if (length_status != .SUCCESS) return length_status;
+    var iosb: windows.IO_STATUS_BLOCK = std.mem.zeroes(windows.IO_STATUS_BLOCK);
+    if (from.FileAttributes.SPARSE_FILE and !to.FileAttributes.SPARSE_FILE) {
+        const sparse = windows.ntdll.NtFsControlFile(dst, null, null, null, &iosb, fsctl_set_sparse, null, 0, null, 0);
+        if (sparse != .SUCCESS) return sparse;
+    }
+    const ended = ntSetEnd(dst, length.EndOfFile);
+    if (ended != .SUCCESS) return ended;
+    var pieces = ClonePieces.init(length.EndOfFile, @as(u64, units.SectorsPerAllocationUnit) * units.BytesPerSector) orelse return .NOT_SUPPORTED;
+    while (pieces.next()) |piece| {
+        const request: DuplicateExtents = .{ .FileHandle = src, .SourceFileOffset = piece.offset, .TargetFileOffset = piece.offset, .ByteCount = piece.len };
+        const cloned = windows.ntdll.NtFsControlFile(dst, null, null, null, &iosb, fsctl_duplicate_extents, &request, @sizeOf(DuplicateExtents), null, 0);
+        if (cloned != .SUCCESS) return cloned;
+    }
+    return .SUCCESS;
+}
+
+fn ntSetEnd(handle: windows.HANDLE, len: i64) windows.NTSTATUS {
+    var info: windows.FILE.END_OF_FILE_INFORMATION = .{ .EndOfFile = len };
+    return ntSetInfo(handle, std.mem.asBytes(&info), .EndOfFile);
+}
+
+/// The ranges a file is cloned in: whole clusters, less than 4 GiB each, as the
+/// request takes them. The last ends with the cluster the file ends in.
+const ClonePieces = struct {
+    at: i64 = 0,
+    end: i64,
+    most: i64,
+
+    const Piece = struct { offset: i64, len: i64 };
+
+    /// Null for a length or a cluster no file system has.
+    fn init(len: i64, cluster: u64) ?ClonePieces {
+        const limit = 1 << 32;
+        if (len < 0 or cluster == 0 or cluster >= limit or !std.math.isPowerOfTwo(cluster)) return null;
+        const unit: i64 = @intCast(cluster); // safe: below 4 GiB
+        const rounded = std.math.add(i64, len, unit - 1) catch return null;
+        return .{ .end = rounded - @mod(rounded, unit), .most = limit - unit };
+    }
+
+    fn next(p: *ClonePieces) ?Piece {
+        if (p.at == p.end) return null;
+        const len = @min(p.most, p.end - p.at);
+        defer p.at += len;
+        return .{ .offset = p.at, .len = len };
+    }
+};
+
+test "a clone's pieces cover the file in whole clusters, each below 4 GiB" {
+    const gib = 1 << 30;
+    for ([_]i64{ 0, 1, 4095, 4096, 4097, 4 * gib - 1, 4 * gib, 9 * gib + 5 }) |len| {
+        for ([_]u64{ 512, 4096, 65536 }) |cluster| {
+            const unit: i64 = @intCast(cluster); // safe: a literal above
+            var pieces = ClonePieces.init(len, cluster).?;
+            var at: i64 = 0;
+            while (pieces.next()) |piece| {
+                try std.testing.expectEqual(at, piece.offset);
+                try std.testing.expect(piece.len > 0 and piece.len < 4 * gib);
+                try std.testing.expectEqual(0, @mod(piece.len, unit));
+                at += piece.len;
+            }
+            try std.testing.expect(at >= len and at - len < unit);
+        }
+    }
+    for ([_]u64{ 0, 4095, 1 << 32 }) |cluster| try std.testing.expectEqual(null, ClonePieces.init(1, cluster));
+    try std.testing.expectEqual(null, ClonePieces.init(-1, 4096));
+    try std.testing.expectEqual(null, ClonePieces.init(std.math.maxInt(i64), 4096));
 }
 
 /// `_IOW(0x94, 9, int)`.

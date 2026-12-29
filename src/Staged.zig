@@ -804,8 +804,8 @@ pub fn canClone(p: *const Staged) bool {
 }
 
 /// Makes the open temp, still empty, a copy-on-write clone of `src` where
-/// the filesystem can, keeping the temp's permissions. Linux clones into
-/// the temp's own descriptor. Darwin clones under a new random name beside
+/// the filesystem can, keeping the temp's permissions. Linux and Windows clone
+/// into the temp's own handle. Darwin clones under a new random name beside
 /// it (`fclonefileat` makes its own file, with the source's permissions),
 /// renames the clone over the empty temp, which keeps its name, and gives
 /// it the temp's owner and permissions. A source that others than its owner
