@@ -2345,7 +2345,7 @@ pub fn openDirContended(io: Io, root: windows.HANDLE, sub_path: []const u8, flus
     };
     return switch (status) {
         .SUCCESS => handle,
-        .SHARING_VIOLATION, .DELETE_PENDING => error.Contended,
+        .SHARING_VIOLATION, .DELETE_PENDING, .FILE_DELETED => error.Contended,
         else => openDirFailureNt(status),
     };
 }
@@ -2361,7 +2361,7 @@ fn openDirFailureNt(status: windows.NTSTATUS) OpenDirError {
         .NOT_SUPPORTED, .INVALID_DEVICE_REQUEST => error.NoDevice,
         .DISK_FULL => error.NoSpaceLeft,
         // Win32 reports a name whose file awaits deletion as access denied.
-        .DELETE_PENDING => error.AccessDenied,
+        .DELETE_PENDING, .FILE_DELETED => error.AccessDenied,
         else => if (isDeviceFailureNt(status)) error.InputOutput else windows.unexpectedStatus(status),
     };
 }
@@ -2499,7 +2499,7 @@ fn makeDirWindows(io: Io, root: windows.HANDLE, name: []const u8, privacy: Priva
         .DISK_FULL => return error.NoSpaceLeft,
         .MEDIA_WRITE_PROTECTED => return error.ReadOnlyFileSystem,
         .BAD_NETWORK_PATH, .BAD_NETWORK_NAME => return error.NetworkNotFound,
-        .DELETE_PENDING => return error.AccessDenied,
+        .DELETE_PENDING, .FILE_DELETED => return error.AccessDenied,
         else => return if (isDeviceFailureNt(status)) error.InputOutput else windows.unexpectedStatus(status),
     }
 }
@@ -2671,6 +2671,10 @@ fn openByName(io: Io, root: windows.HANDLE, sub_path: []const u8, purpose: OpenF
     };
 }
 
+/// A name whose file another is deleting is told in two ways: `DELETE_PENDING`
+/// while the deleted file is still held open, and `FILE_DELETED` where the
+/// delete ends as the call looks the name up. Either way the name is about to
+/// be free.
 fn openFailureNt(status: windows.NTSTATUS) OpenFileError {
     return switch (status) {
         .OBJECT_NAME_NOT_FOUND, .OBJECT_PATH_NOT_FOUND => error.FileNotFound,
@@ -2686,7 +2690,7 @@ fn openFailureNt(status: windows.NTSTATUS) OpenFileError {
         .NO_MEDIA_IN_DEVICE => error.NoDevice,
         .VIRUS_INFECTED, .VIRUS_DELETED => error.AntivirusInterference,
         .MEDIA_WRITE_PROTECTED => error.ReadOnlyFileSystem,
-        .DELETE_PENDING => error.FileBusy,
+        .DELETE_PENDING, .FILE_DELETED => error.FileBusy,
         else => if (isDeviceFailureNt(status)) error.InputOutput else windows.unexpectedStatus(status),
     };
 }
@@ -2713,7 +2717,7 @@ fn createTempWindows(io: Io, root: windows.HANDLE, name: []const u8, read: bool,
     return switch (status) {
         .SUCCESS => handle,
         // The name lingers while another process holds the deleted file.
-        .DELETE_PENDING => error.Busy,
+        .DELETE_PENDING, .FILE_DELETED => error.Busy,
         else => openFailureNt(status),
     };
 }
@@ -2935,6 +2939,7 @@ fn linkWindows(io: Io, old_dir: windows.HANDLE, old: []const u8, new_dir: window
         error.BadPathName => error.BadPathName,
         error.NoDevice => error.NoDevice,
         error.NetworkNotFound => error.NetworkNotFound,
+        error.FileBusy => error.FileBusy,
         error.PipeBusy => error.PipeBusy,
         error.AntivirusInterference => error.AntivirusInterference,
         error.NoSpaceLeft => error.NoSpaceLeft,
@@ -2955,7 +2960,7 @@ fn linkWindows(io: Io, old_dir: windows.HANDLE, old: []const u8, new_dir: window
         .OBJECT_NAME_INVALID => error.BadPathName,
         .NAME_TOO_LONG => error.NameTooLong,
         .ACCESS_DENIED => error.AccessDenied,
-        .SHARING_VIOLATION => error.FileBusy,
+        .SHARING_VIOLATION, .DELETE_PENDING, .FILE_DELETED => error.FileBusy,
         .NOT_SAME_DEVICE => error.CrossDevice,
         .TOO_MANY_LINKS => error.LinkQuotaExceeded,
         .FILE_IS_A_DIRECTORY => error.IsDir,
@@ -2997,7 +3002,7 @@ pub fn renameByHandle(io: Io, handle: windows.HANDLE, from_dir: windows.HANDLE, 
         .SUCCESS => .renamed,
         .OBJECT_NAME_COLLISION => .collision,
         .ACCESS_DENIED => .denied,
-        .SHARING_VIOLATION, .DELETE_PENDING => .sharing,
+        .SHARING_VIOLATION, .DELETE_PENDING, .FILE_DELETED => .sharing,
         .OBJECT_NAME_NOT_FOUND, .OBJECT_PATH_NOT_FOUND => error.FileNotFound,
         .OBJECT_NAME_INVALID => error.BadPathName,
         .NAME_TOO_LONG => error.NameTooLong,
@@ -3063,6 +3068,8 @@ fn disposeFailure(status: windows.NTSTATUS) UnlinkError {
     return switch (status) {
         .ACCESS_DENIED, .CANNOT_DELETE => error.AccessDenied,
         .SHARING_VIOLATION => error.FileBusy,
+        // Another removal of the same file came first.
+        .DELETE_PENDING, .FILE_DELETED => error.FileNotFound,
         .DIRECTORY_NOT_EMPTY, .FILE_IS_A_DIRECTORY => error.IsDir,
         .MEDIA_WRITE_PROTECTED => error.ReadOnlyFileSystem,
         .DISK_FULL => error.NoSpaceLeft,

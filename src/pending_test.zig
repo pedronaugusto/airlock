@@ -623,9 +623,11 @@ test "Windows: a pending delete on the lock name is Busy, a real denial is not" 
     if (!is_windows) return error.SkipZigTest;
     var s: harness.Scratch = .init();
     defer s.cleanup();
-    const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{seam.fail(.create_temp, 1, .DELETE_PENDING)} });
-    defer h.destroy();
-    try testing.expectError(error.Busy, airlock.create(h.io(), s.dir(), "HEAD", .{ .temp = .{ .exact = "HEAD.lock" } }));
+    for ([_]seam.Code{ .DELETE_PENDING, .FILE_DELETED }) |deleting| {
+        const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{seam.fail(.create_temp, 1, deleting)} });
+        defer h.destroy();
+        try testing.expectError(error.Busy, airlock.create(h.io(), s.dir(), "HEAD", .{ .temp = .{ .exact = "HEAD.lock" } }));
+    }
     const denied = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{seam.fail(.create_temp, 1, .ACCESS_DENIED)} });
     defer denied.destroy();
     try testing.expectError(error.AccessDenied, airlock.create(denied.io(), s.dir(), "HEAD", .{ .temp = .{ .exact = "HEAD.lock" } }));

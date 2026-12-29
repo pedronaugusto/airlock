@@ -28,6 +28,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - `makePath` on Windows makes no directory where a link that leads nowhere points: the link is a name that is taken, and the call is `error.FileNotFound`, as on every other system.
+- On Windows a name whose file another process or thread is deleting at that moment is a named error everywhere: `create` (`Pending.create`) is `error.Busy`, `lock` waits for it as for a lock that is held, or is `error.LockHeld`, a rename is tried again within its `busy_deadline`, an open and `hardLink` are `error.FileBusy`, and a removal another came before is `error.FileNotFound`. Each could be `error.Unexpected`.
 - `resolve` on NetBSD answers a link in a directory's place with `error.Escapes`. It was `error.Unexpected`.
 
 ## [0.10.0] - 2026-12-28

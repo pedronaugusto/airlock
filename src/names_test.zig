@@ -697,12 +697,65 @@ test "makePath passes over a directory it may not open, and says so; a failed sy
     }
 }
 
+test "names that many threads make, rename, link, open and remove at once fail with errors that say why" {
+    const Worker = struct {
+        dir: Io.Dir,
+        seed: u64,
+        unnamed: *std.atomic.Value(u32),
+
+        const Step = enum { write, create, open, stat, rename, preserve, link, remove, make_dir, remove_dir };
+
+        fn run(w: *const @This()) void {
+            var prng: std.Random.DefaultPrng = .init(w.seed);
+            const random = prng.random();
+            for (0..200) |_| {
+                const each = random.enumValue(Step);
+                w.step(each, if (random.boolean()) "a" else "b", if (random.boolean()) "b" else "c") catch |err| if (err == error.Unexpected) {
+                    std.debug.print("{t} has no name for what the system said\n", .{each});
+                    _ = w.unnamed.fetchAdd(1, .monotonic);
+                };
+            }
+        }
+
+        fn step(w: *const @This(), each: Step, one: []const u8, two: []const u8) !void {
+            const io = testing.io;
+            const root: airlock.Root = .of(w.dir);
+            switch (each) {
+                .write => _ = try airlock.writeFile(io, w.dir, one, "x", .{ .commit = .{ .level = .none, .busy_deadline = .zero } }),
+                .create => (try root.createFile(io, .init(one), .{})).close(io),
+                .open => (try root.openFile(io, .init(one), .{})).close(io),
+                .stat => _ = try airlock.stat(io, w.dir, one, .{}),
+                .rename => try airlock.renameUnsynced(io, w.dir, one, w.dir, two, .zero),
+                .preserve => try airlock.renamePreserveUnsynced(io, w.dir, one, w.dir, two, .zero),
+                .link => try airlock.hardLink(io, w.dir, one, w.dir, two),
+                .remove => _ = try airlock.remove(io, w.dir, one, .{ .sync = .{ .level = .none } }),
+                .make_dir => _ = try airlock.makePath(io, w.dir, "d/e", .{ .sync = .{ .level = .none } }),
+                .remove_dir => {
+                    try root.removeDir(io, .init("d/e"));
+                    try root.removeDir(io, .init("d"));
+                },
+            }
+        }
+    };
+    var tmp = testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    var unnamed: std.atomic.Value(u32) = .init(0);
+    var workers: [8]Worker = undefined;
+    var threads: [workers.len]std.Thread = undefined;
+    for (&workers, &threads, 0..) |*worker, *thread, n| {
+        worker.* = .{ .dir = tmp.dir, .seed = testing.random_seed + n, .unnamed = &unnamed };
+        thread.* = try std.Thread.spawn(.{}, Worker.run, .{worker});
+    }
+    for (threads) |thread| thread.join();
+    try testing.expectEqual(@as(u32, 0), unnamed.load(.acquire));
+}
+
 test "Windows makePath waits for a directory another process holds, and syncs the name in it" {
     if (!is_windows) return error.SkipZigTest;
     var s: harness.Scratch = .init();
     defer s.cleanup();
     try s.dir().createDirPath(testing.io, "a/b");
-    for ([_][]const u8{ "a", "" }) |name| for ([_]seam.Code{ .SHARING_VIOLATION, .DELETE_PENDING }) |held| {
+    for ([_][]const u8{ "a", "" }) |name| for ([_]seam.Code{ .SHARING_VIOLATION, .DELETE_PENDING, .FILE_DELETED }) |held| {
         const once = try existingWith(&s, openOf(name, held, 1));
         try testing.expectEqual(airlock.Made{ .reached = .full, .created = 0 }, try once.made);
         try testing.expectEqual(@as(u64, 1), once.sleeps);

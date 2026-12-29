@@ -312,6 +312,40 @@ test "a waiting lock is taken when its holder lets go" {
     second.release(io);
 }
 
+test "a lock that many threads take and release at once is taken by each" {
+    const io = testing.io;
+    const Taker = struct {
+        dir: Io.Dir,
+        start: *Io.Event,
+        failed: *std.atomic.Value(u32),
+
+        fn run(t: *const @This()) void {
+            t.start.waitUncancelable(testing.io);
+            for (0..25) |_| {
+                var lock = airlock.lock(testing.io, t.dir, "refs/heads/main", .{ .contention = .{ .wait = .fromSeconds(60) }, .read = true }) catch |err| {
+                    std.debug.print("a lock was not taken: {t}\n", .{err});
+                    _ = t.failed.fetchAdd(1, .monotonic);
+                    continue;
+                };
+                lock.release(testing.io);
+            }
+        }
+    };
+    var failed: std.atomic.Value(u32) = .init(0);
+    for (0..4) |_| {
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        try tmp.dir.createDirPath(io, "refs/heads");
+        var start: Io.Event = .unset;
+        const taker: Taker = .{ .dir = tmp.dir, .start = &start, .failed = &failed };
+        var threads: [8]std.Thread = undefined;
+        for (&threads) |*thread| thread.* = try std.Thread.spawn(.{}, Taker.run, .{&taker});
+        start.set(io);
+        for (threads) |thread| thread.join();
+    }
+    try testing.expectEqual(@as(u32, 0), failed.load(.acquire));
+}
+
 test "the holder file is git's, and a lock git holds names its holder" {
     const io = testing.io;
     var tmp = testing.tmpDir(.{});

@@ -37,9 +37,9 @@ fn faultClasses(call: Call) []const shakedown.IoFault {
         return switch (call) {
             .sync_data, .sync_writeout => &(common ++ [_]F{.{ .fail = error.INVALID_PARAMETER }}),
             .sync_full, .sync_dir => &(common ++ [_]F{.{ .fail = error.NOT_SUPPORTED }}),
-            .win_rename_ex, .rename, .open_dir => &(common ++ [_]F{ .{ .fail = error.SHARING_VIOLATION }, .{ .fail = error.DELETE_PENDING } }),
+            .win_rename_ex, .rename, .open_dir => &(common ++ [_]F{ .{ .fail = error.SHARING_VIOLATION }, .{ .fail = error.DELETE_PENDING }, .{ .fail = error.FILE_DELETED } }),
             .make_dir => &(common ++ [_]F{ .{ .fail = error.OBJECT_PATH_NOT_FOUND }, .{ .fail = error.OBJECT_NAME_COLLISION } }),
-            .create_temp => &(common ++ [_]F{.{ .fail = error.DELETE_PENDING }}),
+            .create_temp => &(common ++ [_]F{ .{ .fail = error.DELETE_PENDING }, .{ .fail = error.FILE_DELETED } }),
             .stat_id => &.{.{ .fail = error.Canceled }},
             .close, .volume_name => &.{},
             else => &common,
