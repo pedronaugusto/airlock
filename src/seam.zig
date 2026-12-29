@@ -71,6 +71,8 @@ pub const Call = enum(u8) {
     make_dir,
     /// A new symbolic link: `symlinkat`.
     symlink,
+    /// What a symbolic link says it leads to: `readlinkat`.
+    read_link,
     /// A path's whole stat: `statx`, `fstatat`; on Windows the open for
     /// its attributes, whose queries follow it.
     stat,

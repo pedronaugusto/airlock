@@ -25,7 +25,7 @@ const is_darwin = os.isDarwin();
 const is_tested_os = is_linux or is_darwin or is_windows;
 
 /// The operation a fault case runs.
-pub const Kind = enum { replace, create_new, keep_existing, ordered, sync_file, sync_mapped, rename, rename_preserve, remove, batch, batch_two_dirs, sym_link, make_path, copy, lock, closed_lock_committed, closed_lock_released, temp_dir, temp_file, replace_owned };
+pub const Kind = enum { replace, create_new, keep_existing, ordered, sync_file, sync_mapped, rename, rename_preserve, remove, batch, batch_two_dirs, sym_link, make_path, copy, lock, closed_lock_committed, closed_lock_released, temp_dir, temp_file, replace_owned, replace_linked };
 
 /// The error classes tried at each of airlock's calls: a refusal where the
 /// call has one, a failure, a full disk, an interruption, a cancel, and on
@@ -57,7 +57,7 @@ fn faultClasses(call: Call) []const shakedown.IoFault {
         .symlink => &(common ++ [_]F{.{ .fail = error.EXIST }}),
         .create_temp => &.{ .{ .fail = error.ACCES }, .{ .fail = error.NOSPC }, .{ .fail = error.INTR }, .{ .fail = error.Canceled } },
         .open_dir, .open_file, .unlink, .remove_dir => &.{ .{ .fail = error.ACCES }, .{ .fail = error.INTR }, .{ .fail = error.Canceled } },
-        .stat_id, .stat => &.{ .{ .fail = error.ACCES }, .{ .fail = error.INTR }, .{ .fail = error.Canceled } },
+        .stat_id, .stat, .read_link => &.{ .{ .fail = error.ACCES }, .{ .fail = error.INTR }, .{ .fail = error.Canceled } },
         .getfl => &.{ .{ .fail = error.ACCES }, .{ .fail = error.INTR } },
         // Two filesystems: the copy is made another way.
         .clone => &(common ++ [_]F{.{ .fail = error.XDEV }}),
@@ -98,7 +98,7 @@ pub const Operation = struct {
             for (s.dests()) |d| try s.scratch.write(d, "old");
         }
         if (s.kind == .rename or s.kind == .rename_preserve or s.kind == .copy) try s.scratch.write("src", "new");
-        if (s.kind == .sym_link) {
+        if (s.kind == .sym_link or s.kind == .replace_linked) {
             // "a" is a link to "old-target"; the run points it at
             // "new-target". Reading through it says which.
             try s.scratch.dir().deleteFile(testing.io, "a");
@@ -168,6 +168,10 @@ pub const Operation = struct {
                 if (s.kind == .closed_lock_committed) s.reached = (try lock.commit(io, .{})).reached;
             },
             .replace_owned => s.reached = (try airlock.writeFile(io, dir, "a", "new", .{ .create = .{ .owner = .keep_if_allowed } })).reached,
+            .replace_linked => {
+                var buffer: [Io.Dir.max_path_bytes]u8 = undefined;
+                s.reached = (try airlock.writeFile(io, dir, "a", "new", .{ .create = .{ .links = .{ .follow = &buffer } } })).reached;
+            },
             .temp_dir => try fillTempDir(io, dir),
             .temp_file => {
                 var t = try airlock.tempFile(io, dir, .{});
@@ -416,6 +420,11 @@ test "every fault: a batch over two directories" {
 test "every fault: a symbolic link swap" {
     if (is_windows) return error.SkipZigTest;
     try everyFault(.sym_link);
+}
+
+test "every fault: a replace of what a symbolic link leads to" {
+    if (is_windows) return error.SkipZigTest;
+    try everyFault(.replace_linked);
 }
 
 test "every fault: copyFile" {

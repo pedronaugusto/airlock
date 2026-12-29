@@ -144,6 +144,21 @@ pub const Mode = union(enum) {
     exact: Io.File.Permissions,
 };
 
+/// What a destination that is a symbolic link stands for.
+pub const Links = union(enum) {
+    /// The name: the link is replaced by the file.
+    replace,
+    /// What it leads to, through every link after it: that file is replaced, in
+    /// its own directory, and the links stay. One that leads nowhere has its
+    /// target made. The buffer holds the target's path, so it is as long as one
+    /// may be (`std.Io.Dir.max_path_bytes` always is; a longer path is
+    /// `error.NameTooLong`), and it is borrowed until the pending ends. More
+    /// than forty links are `error.SymLinkLoop`. A temp's exact name is then one
+    /// in the target's directory. For a file written in place, whose create never
+    /// follows a link, nothing is followed.
+    follow: []u8,
+};
+
 /// Whose a file that replaces another is. Where there is none to replace, and
 /// for one written in place, it is the process's whatever is asked.
 pub const Owner = enum {
@@ -171,6 +186,8 @@ pub const CreateOptions = struct {
     /// Whose the file is. Like its permissions, the owner is metadata: a
     /// commit at `Level.full` makes it durable.
     owner: Owner = .process,
+    /// Whether a link at the destination is replaced, or what it leads to.
+    links: Links = .replace,
     /// Open the temp for reading as well.
     read: bool = false,
     /// 64-bit Linux only: start writeback (`sync_file_range`) every this
@@ -202,14 +219,18 @@ pub const max_draws = 4;
 /// Creates the temp for `dest_sub_path`, relative to `dir`, as
 /// `Pending.create` documents.
 pub fn create(io: Io, dir: Io.Dir, dest_sub_path: []const u8, options: CreateOptions) CreateError!Staged {
-    const base_start = paths.baseStart(dest_sub_path);
-    const base = dest_sub_path[base_start..];
+    const dest = switch (options.links) {
+        .replace => dest_sub_path,
+        .follow => |buffer| if (options.temp == .in_place) dest_sub_path else try followLinks(io, dir, dest_sub_path, buffer),
+    };
+    const base_start = paths.baseStart(dest);
+    const base = dest[base_start..];
     if (!paths.isName(base)) return error.BadPathName;
     var p: Staged = .{
         .file = null,
-        .parent = try .open(io, dir, dest_sub_path),
+        .parent = try .open(io, dir, dest),
         .root = .of(dir),
-        .dest = dest_sub_path,
+        .dest = dest,
         .base_start = base_start,
         .exact = &.{},
         .writeback_bytes = options.writeback_bytes,
@@ -242,6 +263,42 @@ pub fn create(io: Io, dir: Io.Dir, dest_sub_path: []const u8, options: CreateOpt
     }
     // Its owners bound to `p` as the create used them.
     return p.move();
+}
+
+/// How many links a destination is followed through, as Linux follows a path.
+const max_links = 40;
+
+/// The path, relative to `dir` as `dest` is, of what `dest` leads to: `dest`
+/// itself where it is no link, else one written into `buffer`. Each link's
+/// target takes the link's place in the path that led to it, so the system
+/// reads a `..` in it as it would following the link.
+fn followLinks(io: Io, dir: Io.Dir, dest: []const u8, buffer: []u8) CreateError![]const u8 {
+    var path = dest;
+    for (0..max_links + 1) |_| {
+        const start = paths.baseStart(path);
+        // `create` refuses it.
+        if (!paths.isName(path[start..])) return path;
+        if (start >= buffer.len) return error.NameTooLong;
+        const target = sys.readLink(io, dir.handle, path, buffer[start..]) catch |err| switch (err) {
+            // A file, or nothing: it is what there is to replace or make.
+            // Another reparse point on Windows is the file it is.
+            error.NotLink, error.FileNotFound, error.UnsupportedReparsePointType => return path,
+            error.FileSystem => return error.InputOutput,
+            else => |e| return e,
+        };
+        const root = paths.rootEnd(target);
+        // On Windows `\x` is a name on the link's own volume, which `dir`'s
+        // path does not say.
+        if (is_windows and root == 1) return error.BadPathName;
+        if (root != 0) {
+            @memmove(buffer[0..target.len], target);
+            path = buffer[0..target.len];
+        } else {
+            if (path.ptr != buffer.ptr) @memcpy(buffer[0..start], path[0..start]);
+            path = buffer[0 .. start + target.len];
+        }
+    }
+    return error.SymLinkLoop;
 }
 
 /// Gives the open temp the owner and group of the file it replaces, or what

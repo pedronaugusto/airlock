@@ -47,6 +47,8 @@ pub const Temp = Pending.Temp;
 pub const Mode = Pending.Mode;
 /// Whose a file that replaces another is: the process's, or the replaced one's.
 pub const Owner = Pending.Owner;
+/// Whether a link at the destination is replaced, or what it leads to.
+pub const Links = Pending.Links;
 /// How `create` names, opens and sets up the temp.
 pub const CreateOptions = Pending.CreateOptions;
 /// What `create` can fail with.

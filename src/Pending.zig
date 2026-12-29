@@ -28,6 +28,8 @@ pub const Temp = Staged.Temp;
 pub const Mode = Staged.Mode;
 /// Whose a file that replaces another is.
 pub const Owner = Staged.Owner;
+/// What a destination that is a symbolic link stands for.
+pub const Links = Staged.Links;
 /// How `create` names, opens and sets up the temp.
 pub const CreateOptions = Staged.CreateOptions;
 /// What `create` can fail with.
@@ -264,6 +266,8 @@ pub const CopyOptions = struct {
     /// Whose the copy is: the process's, or that of the file it replaces,
     /// never the source's.
     owner: Owner = .process,
+    /// Whether a link at the destination is replaced, or what it leads to.
+    links: Links = .replace,
     /// The random temp's prefix, as `Temp.random` takes it.
     temp: []const u8 = ".",
     commit: CommitOptions = .{},
@@ -298,7 +302,7 @@ pub fn copyFile(io: Io, src_dir: Io.Dir, src_path: []const u8, dst_dir: Io.Dir, 
         .source => found.permissions,
         .exact => |perm| perm,
     };
-    var p = try create(io, dst_dir, dst_path, .{ .temp = .{ .random = options.temp }, .mode = .{ .exact = mode }, .owner = options.owner, .diagnostics = options.diagnostics });
+    var p = try create(io, dst_dir, dst_path, .{ .temp = .{ .random = options.temp }, .mode = .{ .exact = mode }, .owner = options.owner, .links = options.links, .diagnostics = options.diagnostics });
     defer p.discard(io);
     const by = try p.copyFrom(io, src, .{ .clone = options.clone, .size = found.size });
     return .{ .committed = try p.commit(io, options.commit), .by = by };

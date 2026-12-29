@@ -162,7 +162,9 @@ permissions of the file it replaces, so replacing a `0600` file never leaves it
 readable by others, not while it is written either. `CreateOptions.owner` keeps
 its owner and group too: `keep` or the create fails, `keep_if_allowed` as much
 of them as the process may give, with permissions that then give nobody more
-than they did. A write through `writer` that fails
+than they did. A destination that is a symbolic link is replaced itself;
+`CreateOptions.links` with `follow` replaces what it leads to, beside that file,
+and the link stays. A write through `writer` that fails
 poisons the pending, since what reached the file is unknown. `commit` syncs the
 temp through the handle that wrote it, publishes it, and syncs the directory
 that received the name. A replace costs two flushes on
@@ -361,8 +363,8 @@ batch writeouts, barriers, fallbacks and fences, goes through it.
   block cloning (ReFS, Dev Drive) is not asked for yet. A replace keeps
   the permissions it replaces and, where asked, the owner and group, not extended
   attributes, ACLs or a Windows owner.
-- A replace or a link swap replaces the name, a symbolic link included; it
-  does not write through it.
+- A replace or a link swap replaces the name, a symbolic link included, unless
+  `links` says to follow it; a lock is of the name it is given.
 - No identity that survives a remount.
 - Scheduling is the application's choice: raw syncs run inline unless an
   executor is supplied through the durability options.

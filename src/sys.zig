@@ -1013,6 +1013,48 @@ pub fn symLink(io: Io, target: []const u8, dir: Handle, name: []const u8, kind: 
 
 /// The number the OS gives a volume: the device on POSIX, the serial number on
 /// Windows. Not interchangeable with `DeviceId`, which is a hash of a name.
+pub const ReadLinkError = Io.Dir.ReadLinkError;
+
+fn readlinkatRaw(dir: posix.fd_t, path: [*:0]const u8, buffer: []u8, len: *usize) posix.E {
+    const rc = if (is_linux) linux.readlinkat(dir, path, buffer.ptr, buffer.len) else std.c.readlinkat(dir, path, buffer.ptr, buffer.len);
+    const e = errnoOf(rc);
+    if (e == .SUCCESS) len.* = @intCast(rc); // safe: a call that succeeded returns the bytes it wrote
+    return e;
+}
+
+/// What the link `name` says it leads to, as it is written there, into
+/// `buffer`: `readlinkat`; on Windows std's reading of a symbolic link or a
+/// junction. A system cuts a target to the buffer and does not say so, so one
+/// that fills it is `error.NameTooLong`. Asserts that `buffer` is not empty.
+pub fn readLink(io: Io, dir: Handle, name: []const u8, buffer: []u8) ReadLinkError![]u8 {
+    aegis.assert.invariant(buffer.len != 0, "readLink: the buffer is empty");
+    const len = if (is_windows) try readLinkWindows(io, dir, name, buffer) else try readLinkPosix(io, dir, name, buffer);
+    if (len == buffer.len) return error.NameTooLong;
+    return buffer[0..len];
+}
+
+fn readLinkPosix(io: Io, dir: Handle, name: []const u8, buffer: []u8) ReadLinkError!usize {
+    const path = try posixPath(name);
+    var len: usize = 0;
+    const e = switch (try retrying(io, .read_link, name, readlinkatRaw, .{ dir, &path, buffer, &len })) {
+        .code => |c| c,
+        .route => |route| return dirOf(dir).readLink(route.io, name, buffer),
+    };
+    return switch (e) {
+        .SUCCESS => len,
+        .INVAL => error.NotLink,
+        .NOENT => error.FileNotFound,
+        .ACCES => error.AccessDenied,
+        .PERM => error.PermissionDenied,
+        .IO => error.FileSystem,
+        .LOOP => error.SymLinkLoop,
+        .NAMETOOLONG => error.NameTooLong,
+        .NOMEM => error.SystemResources,
+        .NOTDIR => error.NotDir,
+        else => posix.unexpectedErrno(e),
+    };
+}
+
 pub const VolumeId = aegis_id.Id(VolumeTag, u64);
 const VolumeTag = struct {};
 
@@ -2175,6 +2217,25 @@ fn symLinkWindows(io: Io, target: []const u8, root: windows.HANDLE, name: []cons
             .DISK_FULL => error.NoSpaceLeft,
             .MEDIA_WRITE_PROTECTED => error.ReadOnlyFileSystem,
             .INVALID_DEVICE_REQUEST => error.FileSystem,
+            else => if (isDeviceFailureNt(status)) error.FileSystem else windows.unexpectedStatus(status),
+        };
+    }
+}
+
+fn readLinkWindows(io: Io, root: windows.HANDLE, name: []const u8, buffer: []u8) ReadLinkError!usize {
+    try stdTakes(name);
+    while (true) {
+        try io.checkCancel();
+        const status: Code = switch (try decide(io, .read_link, name)) {
+            .system => return dirOf(root).readLink(io, name, buffer) catch |err| stdNamed(err, name),
+            .route => |route| return dirOf(root).readLink(route.io, name, buffer),
+            .code => |c| c,
+        };
+        return switch (status) {
+            .CANCELLED => continue,
+            .NOT_A_REPARSE_POINT => error.NotLink,
+            .OBJECT_NAME_NOT_FOUND, .OBJECT_PATH_NOT_FOUND => error.FileNotFound,
+            .ACCESS_DENIED => error.AccessDenied,
             else => if (isDeviceFailureNt(status)) error.FileSystem else windows.unexpectedStatus(status),
         };
     }
