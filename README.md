@@ -432,12 +432,14 @@ tests assert the exact calls each level makes on each platform, which fixes
 the barrier counts above. They fault each call with the classes of error it can
 meet: a refusal, `EIO`, `ENOSPC`, `EACCES`, `EINTR`, a cancel and, on Windows, a
 sharing violation and a pending delete. shakedown's `everyFault` runs every one
-of those at every step of a sync, a replace in each publish mode, a rename, one
-that preserves, a remove, a link swap, a `makePath`, a copy, a lock's commit,
-a closed lock's commit and release, a temporary folder and file and a batch with a fence, and checks that the destination is old or new and never
-torn, that no temp is left, that a failed sync is never followed by another sync
-of that file, that what was reported is no more than a crash model proves, and that no crash state shows a rename after
-a fence without those before it. The model replays a run's calls against each
+of those at every step of a sync, a replace in each publish mode, one that keeps
+the owner, one of a link's target and one beneath a root, a rename, one that
+preserves, a remove, a link swap, a `makePath`, a copy, a lock's commit, a closed
+lock's commit and release, a temporary folder and file and a batch with a fence,
+and checks that the destination is old or new and never torn, that no temp is
+left, that a failed sync is never followed by another sync of that file, that
+what was reported is no more than a crash model proves, and that no crash state
+shows a rename after a fence without those before it. The model replays a run's calls against each
 platform's documented persistence rules and enumerates every state a crash
 could leave; on macOS it runs with the barrier honoured and dropped, and shows
 the window `barrier = false` closes. The same operations then run inside a
