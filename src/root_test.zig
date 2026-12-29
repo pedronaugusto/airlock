@@ -224,6 +224,17 @@ test "a file made only where nothing is there is not made where a link there lea
     try testing.expectError(error.FileNotFound, f.scratch.dir().statFile(io, "dir", .{}));
 }
 
+test "a link that took a file's place since the walk is SymLinkLoop on Windows, and a file held for now is waited for" {
+    if (!is_windows) return error.SkipZigTest;
+    var f: Folder = try .init();
+    defer f.deinit();
+    const h = try Seam.create(testing.allocator, testing.io, .{ .plan = &.{ seam.fail(.open_file, 1, @fromBackingInt(0xC000050B)), seam.fail(.open_file, 2, .SHARING_VIOLATION) } });
+    defer h.destroy();
+    try testing.expectError(error.SymLinkLoop, f.root().openFile(h.io(), .init("a/f"), .{}));
+    try f.expect(h.io(), "a/f", "af");
+    try testing.expectEqual(3, h.count(.open_file));
+}
+
 test "a file opened with a lock holds it, and one another holds is WouldBlock" {
     var f: Folder = try .init();
     defer f.deinit();
