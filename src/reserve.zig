@@ -11,7 +11,8 @@ pub const Error = sys.ReserveError;
 /// Takes room on the volume for the first `len` bytes of `file`, which is open for
 /// writing. Its length and its contents stay as they are, and bytes it has room for
 /// already are not asked for again. A volume without that much for this user is
-/// `error.NoSpaceLeft`, before anything is written.
+/// `error.NoSpaceLeft`, before anything is written; a Linux file system may keep
+/// what it found for the file until the file is cut or removed.
 ///
 /// The system does it (Linux `fallocate`, macOS `F_PREALLOCATE`, Windows'
 /// allocation size) or `error.ReserveUnsupported` says that it does not: nothing
