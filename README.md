@@ -401,7 +401,7 @@ level, and their rows are not verified: CI runs a part of the suite on
 FreeBSD, nightly, and builds no other BSD. On Windows `symLink` needs the right
 to create symbolic links (`error.PermissionDenied` without it), and makes a
 directory link where its target is a directory (`SymLinkOptions.target_kind`).
-On Windows a call airlock makes by name needs 200 KiB of stack at most, in every
+On Windows a call airlock makes by name needs 300 KiB of stack at most, in every
 mode: the longest path there is 64 KiB. A name of a rarer form (a network or
 device path, `\\a`, `C:a`, more `..` than names before them, an absolute path past
 16,000 characters) is converted by std, which takes 1.5 MiB in a Debug build and
