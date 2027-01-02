@@ -1,6 +1,6 @@
 .{
     .name = .airlock,
-    .version = "0.11.0",
+    .version = "0.11.1",
     .minimum_zig_version = "0.17.1",
     .fingerprint = 0xba8f3100e8eefbad,
     // What a consumer fetches: the module and its documents. The tests,

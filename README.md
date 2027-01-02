@@ -11,7 +11,7 @@ what volume a directory is on.
 ## Install
 
 Requires Zig 0.17.1. Fetch with
-`zig fetch --save "git+https://github.com/pedronaugusto/airlock#v0.11.0"` and add
+`zig fetch --save "git+https://github.com/pedronaugusto/airlock#v0.11.1"` and add
 the `airlock` module to your module's imports. It depends on `std` and on
 [aegis](https://github.com/pedronaugusto/aegis), for its typed ids, its owners
 of what airlock opens and its always-on contracts; the dependency brings it, and
