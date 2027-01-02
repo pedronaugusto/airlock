@@ -276,6 +276,11 @@ refusal records, without fabricated latencies.
   POSIX semantics, read-only ignored), retried under contention with jittered backoff until a deadline (2 s by
   default). NTFS reports "the target is open" as `ACCESS_DENIED`, so a real denial costs the deadline too.
   Renaming by path, as std does, gives a scanner a window.
+- **A Windows name is converted in the caller's one buffer.** A task of an evented runtime may have a stack of a few
+  hundred KiB, and std's conversion returns its 64 KiB by value through three functions: 1.3 MiB in Debug. A relative
+  name is normalized in place by std's own `normalizePath`, and a drive's absolute one is given to `RtlGetFullPathName_U`,
+  which std gives it to as well, from the buffer's end to its front: no rule of a name is airlock's. The other forms stay
+  std's, in a frame only they pay. A test holds both to std's answer, and another measures the stack a thread reached.
 - **A directory is held before a name in it changes.** `rename`, `renamePreserve` and `remove` open the directories
   they will sync first, change the name relative to those handles and sync the same ones, as a commit does: opened
   by path afterwards, a link on the way pointed elsewhere meanwhile would have another directory synced. So they need

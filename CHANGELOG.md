@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- On Windows a call that opens, makes, renames or links by name fits a small stack. In a Debug build it took 1.7 MiB and more, and ended a task with less, as a task of an evented runtime can have, with a stack overflow; in a release build 640 KiB. A relative name and a drive's absolute one are now converted in one buffer. The README's Platforms says what stack a call needs.
+
 ## [0.11.0] - 2026-12-29
 
 ### Breaking

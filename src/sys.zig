@@ -2217,7 +2217,7 @@ pub fn ntName(space: *Io.Threaded.WindowsPathSpace, root: windows.HANDLE, name: 
 }
 
 /// `ntName` by std's conversion, which takes every form. Its copies of the
-/// buffer are 1.2 MiB of stack in a Debug build, so it has a frame of its own
+/// buffer are 1.3 MiB of stack in a Debug build, so it has a frame of its own
 /// that only the names it is for pay.
 pub noinline fn ntNameByStd(space: *Io.Threaded.WindowsPathSpace, root: windows.HANDLE, name: []const u8) Io.Dir.PathNameError!void {
     space.* = Io.Threaded.sliceToPrefixedFileW(root, name, .{}) catch |err| return switch (err) {
@@ -2985,6 +2985,15 @@ fn ntSetInfo(handle: windows.HANDLE, info: []u8, class: windows.FILE.INFORMATION
     return windows.ntdll.NtSetInformationFile(handle, &iosb, info.ptr, @intCast(info.len), class);
 }
 
+/// `info` filled where it lies: std's `init` returns it, which is two more of its
+/// 64 KiB on the stack of a Debug build.
+fn nameInto(info: *windows.FILE.RENAME_INFORMATION, root: ?windows.HANDLE, name: []const u16, flags: windows.FILE.RENAME_INFORMATION.FLAGS) void {
+    info.Flags = flags;
+    info.RootDirectory = root;
+    info.FileNameLength = @intCast(@sizeOf(u16) * name.len);
+    @memcpy(info.FileName[0..name.len], name);
+}
+
 /// `FileRenameInformationEx` (`posix`) or `FileRenameInformation` on `handle`
 /// to `name` in `root`. The information holds the name in a buffer of its
 /// own, 64 KiB: it is built here, where the call is made.
@@ -2992,14 +3001,11 @@ fn ntRenameByHandle(handle: windows.HANDLE, root: windows.HANDLE, name: []const 
     var space: Io.Threaded.WindowsPathSpace = undefined;
     ntName(&space, root, name) catch |err| return ntNameStatus(err);
     const absolute = Io.Dir.path.isAbsoluteWindowsWtf16(space.span());
-    var info: windows.FILE.RENAME_INFORMATION = .init(.{
-        .Flags = if (posix_semantics)
-            .{ .REPLACE_IF_EXISTS = replace, .POSIX_SEMANTICS = true, .IGNORE_READONLY_ATTRIBUTE = true }
-        else
-            .{ .REPLACE_IF_EXISTS = replace },
-        .RootDirectory = if (absolute) null else root,
-        .FileName = space.span(),
-    });
+    var info: windows.FILE.RENAME_INFORMATION = undefined;
+    nameInto(&info, if (absolute) null else root, space.span(), if (posix_semantics)
+        .{ .REPLACE_IF_EXISTS = replace, .POSIX_SEMANTICS = true, .IGNORE_READONLY_ATTRIBUTE = true }
+    else
+        .{ .REPLACE_IF_EXISTS = replace });
     return ntNamed(ntSetInfo(handle, info.toBuffer(), if (posix_semantics) .RenameEx else .Rename), space.span());
 }
 
@@ -3011,11 +3017,8 @@ fn ntLinkByHandle(handle: windows.HANDLE, root: windows.HANDLE, name: []const u8
     var space: Io.Threaded.WindowsPathSpace = undefined;
     ntName(&space, root, name) catch |err| return ntNameStatus(err);
     const absolute = Io.Dir.path.isAbsoluteWindowsWtf16(space.span());
-    var info: windows.FILE.RENAME_INFORMATION = .init(.{
-        .Flags = .{ .REPLACE_IF_EXISTS = false },
-        .RootDirectory = if (absolute) null else root,
-        .FileName = space.span(),
-    });
+    var info: windows.FILE.RENAME_INFORMATION = undefined;
+    nameInto(&info, if (absolute) null else root, space.span(), .{ .REPLACE_IF_EXISTS = false });
     return ntNamed(ntSetInfo(handle, info.toBuffer(), .Link), space.span());
 }
 

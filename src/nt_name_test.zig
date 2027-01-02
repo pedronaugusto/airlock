@@ -6,6 +6,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const shakedown = @import("shakedown");
 const sys = @import("sys.zig");
+const names = @import("names.zig");
 const Io = std.Io;
 const windows = std.os.windows;
 const gen = shakedown.gen;
@@ -63,7 +64,7 @@ test "on Windows a name is converted to NT's form as std converts it" {
     }
 }
 
-test "on Windows a file and a directory are opened by name, relative or absolute, in 384 KiB of stack" {
+test "on Windows a file and a directory are opened and a file renamed by name, relative or absolute, in 256 KiB of stack" {
     if (!is_windows) return error.SkipZigTest;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -79,36 +80,44 @@ test "on Windows a file and a directory are opened by name, relative or absolute
     // A thread's stack is committed a page at a time as it is reached, and the
     // system keeps how far that went. The size `std.Thread` is given bounds no
     // stack on Windows: it is what is committed at the start.
-    const Opener = struct {
-        root: windows.HANDLE,
+    const Error = sys.OpenDirError || sys.OpenFileError || Io.Dir.RenameError;
+    const Call = struct {
+        what: enum { file, dir, rename },
+        root: Io.Dir,
         name: []const u8,
-        is_dir: bool,
-        opened: (sys.OpenDirError || sys.OpenFileError)!void = {},
+        new: []const u8 = "",
+        made: Error!void = {},
         reached: usize = 0,
 
-        fn run(o: *@This()) void {
-            o.opened = o.open();
+        fn run(c: *@This()) void {
+            c.made = c.make();
             const block = windows.teb();
-            o.reached = @intFromPtr(block.NtTib.StackBase) - @intFromPtr(block.NtTib.StackLimit);
+            c.reached = @intFromPtr(block.NtTib.StackBase) - @intFromPtr(block.NtTib.StackLimit);
         }
 
-        fn open(o: *@This()) (sys.OpenDirError || sys.OpenFileError)!void {
-            const task_io = std.testing.io;
-            sys.release(task_io, if (o.is_dir) try sys.openDir(task_io, o.root, o.name) else try sys.openFile(task_io, o.root, o.name, .sync));
+        fn make(c: *@This()) Error!void {
+            const own = std.testing.io;
+            switch (c.what) {
+                .file => sys.release(own, try sys.openFile(own, c.root.handle, c.name, .sync)),
+                .dir => sys.release(own, try sys.openDir(own, c.root.handle, c.name)),
+                .rename => try names.renameUnsynced(own, c.root, c.name, c.root, c.new, .fromSeconds(2)),
+            }
         }
     };
-    for ([_]Opener{
-        .{ .root = tmp.dir.handle, .name = "sub/file", .is_dir = false },
-        .{ .root = tmp.dir.handle, .name = file, .is_dir = false },
-        .{ .root = tmp.dir.handle, .name = "sub", .is_dir = true },
-        .{ .root = tmp.dir.handle, .name = dir, .is_dir = true },
+    for ([_]Call{
+        .{ .what = .file, .root = tmp.dir, .name = "sub/file" },
+        .{ .what = .file, .root = tmp.dir, .name = file },
+        .{ .what = .dir, .root = tmp.dir, .name = "sub" },
+        .{ .what = .dir, .root = tmp.dir, .name = dir },
+        .{ .what = .rename, .root = tmp.dir, .name = "sub/file", .new = "sub/other" },
+        .{ .what = .rename, .root = tmp.dir, .name = "sub/other", .new = file },
     }) |case| {
-        var opener = case;
-        const thread = try std.Thread.spawn(.{ .stack_size = 64 << 10 }, Opener.run, .{&opener});
+        var call = case;
+        const thread = try std.Thread.spawn(.{ .stack_size = 64 << 10 }, Call.run, .{&call});
         thread.join();
-        try opener.opened;
-        errdefer std.debug.print("\"{s}\" took {d} KiB of stack\n", .{ opener.name, opener.reached >> 10 });
-        try std.testing.expect(opener.reached <= 384 << 10);
+        errdefer std.debug.print("{t} \"{s}\" \"{s}\" reached {d} KiB of stack\n", .{ call.what, call.name, call.new, call.reached >> 10 });
+        try call.made;
+        try std.testing.expect(call.reached <= 256 << 10);
     }
 }
 
