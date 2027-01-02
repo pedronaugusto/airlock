@@ -15,6 +15,7 @@ test {
     _ = @import("batch_test.zig");
     _ = @import("batch_darwin_test.zig");
     _ = @import("names_test.zig");
+    _ = @import("nt_name_test.zig");
     _ = @import("temp_test.zig");
     _ = @import("open_test.zig");
     _ = @import("testing/model.zig");

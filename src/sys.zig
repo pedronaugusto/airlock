@@ -2180,14 +2180,47 @@ pub fn flushExWindows(io: Io, blocking: ?*Blocking, handle: windows.HANDLE, flag
     return ntSyncFailure(status);
 }
 
-/// A name as NT wants it relative to `root`: WTF-16, slashes turned round.
-/// A 64 KiB buffer and several copies of it in a Debug build, which is why
-/// the conversion is made only where a call is made on the system, inside
-/// the function that makes it: a call a route answers never needs the name
-/// in NT's form, and runs on a simulation's small task stack.
-fn ntName(root: windows.HANDLE, name: []const u8) Io.Dir.PathNameError!Io.Threaded.WindowsPathSpace {
+/// `name` as NT wants it relative to `root`, in `space`: WTF-16, slashes turned
+/// round. The one buffer is the caller's, 64 KiB, and nothing here copies it,
+/// so the conversion fits the stack of a small task. A relative name is
+/// normalized where it lies, and a drive's absolute one is given to the system,
+/// whose rules for `.`, `..` and the ends of names are then the only ones. The
+/// other forms, and an absolute name of more than half the buffer, are std's.
+/// It is made only where a call is made on the system: a call a route answers
+/// needs no name in NT's form.
+pub fn ntName(space: *Io.Threaded.WindowsPathSpace, root: windows.HANDLE, name: []const u8) Io.Dir.PathNameError!void {
     try stdTakes(name);
-    return Io.Threaded.sliceToPrefixedFileW(root, name, .{}) catch |err| switch (err) {
+    switch (Io.Dir.path.getWin32PathType(u8, name)) {
+        .relative => {
+            const units = std.unicode.wtf8ToWtf16Le(&space.data, name) catch return error.BadPathName;
+            // More `..` than names before them: resolved against the path of `root`.
+            space.len = windows.normalizePath(u16, space.data[0..units]) catch return ntNameByStd(space, root, name);
+            space.data[space.len] = 0;
+        },
+        .drive_absolute => {
+            // The name goes to the buffer's end and the system's answer to its front.
+            if (name.len > space.data.len / 2) return ntNameByStd(space, root, name);
+            const start = space.data.len - name.len;
+            const units = std.unicode.wtf8ToWtf16Le(space.data[start..], name) catch return error.BadPathName;
+            space.data[start + units] = 0;
+            const prefix = [_]u16{ '\\', '?', '?', '\\' };
+            const room: windows.ULONG = @intCast((start - prefix.len) * @sizeOf(u16));
+            const answered = windows.ntdll.RtlGetFullPathName_U(space.data[start .. start + units :0].ptr, room, space.data[prefix.len..].ptr, null);
+            if (answered == 0) return error.BadPathName;
+            if (answered >= room) return ntNameByStd(space, root, name);
+            space.data[0..prefix.len].* = prefix;
+            space.len = prefix.len + answered / @sizeOf(u16);
+            space.data[space.len] = 0;
+        },
+        .unc_absolute, .drive_relative, .rooted, .local_device, .root_local_device => return ntNameByStd(space, root, name),
+    }
+}
+
+/// `ntName` by std's conversion, which takes every form. Its copies of the
+/// buffer are 1.2 MiB of stack in a Debug build, so it has a frame of its own
+/// that only the names it is for pay.
+pub noinline fn ntNameByStd(space: *Io.Threaded.WindowsPathSpace, root: windows.HANDLE, name: []const u8) Io.Dir.PathNameError!void {
+    space.* = Io.Threaded.sliceToPrefixedFileW(root, name, .{}) catch |err| return switch (err) {
         error.NameTooLong => error.NameTooLong,
         else => error.BadPathName,
     };
@@ -2302,7 +2335,7 @@ fn ntCreateAs(
     var absolute = false;
     var space: Io.Threaded.WindowsPathSpace = undefined;
     if (name.len != 0) {
-        space = ntName(root, name) catch |err| return ntNameStatus(err);
+        ntName(&space, root, name) catch |err| return ntNameStatus(err);
         nt = space.string();
         absolute = Io.Dir.path.isAbsoluteWindowsWtf16(space.span());
     }
@@ -2956,7 +2989,8 @@ fn ntSetInfo(handle: windows.HANDLE, info: []u8, class: windows.FILE.INFORMATION
 /// to `name` in `root`. The information holds the name in a buffer of its
 /// own, 64 KiB: it is built here, where the call is made.
 fn ntRenameByHandle(handle: windows.HANDLE, root: windows.HANDLE, name: []const u8, replace: bool, posix_semantics: bool) windows.NTSTATUS {
-    const space = ntName(root, name) catch |err| return ntNameStatus(err);
+    var space: Io.Threaded.WindowsPathSpace = undefined;
+    ntName(&space, root, name) catch |err| return ntNameStatus(err);
     const absolute = Io.Dir.path.isAbsoluteWindowsWtf16(space.span());
     var info: windows.FILE.RENAME_INFORMATION = .init(.{
         .Flags = if (posix_semantics)
@@ -2974,7 +3008,8 @@ fn ntRenameByHandle(handle: windows.HANDLE, root: windows.HANDLE, name: []const 
 /// out as the rename's (`ReplaceIfExists`, the root, the name), so it is
 /// built as one.
 fn ntLinkByHandle(handle: windows.HANDLE, root: windows.HANDLE, name: []const u8) windows.NTSTATUS {
-    const space = ntName(root, name) catch |err| return ntNameStatus(err);
+    var space: Io.Threaded.WindowsPathSpace = undefined;
+    ntName(&space, root, name) catch |err| return ntNameStatus(err);
     const absolute = Io.Dir.path.isAbsoluteWindowsWtf16(space.span());
     var info: windows.FILE.RENAME_INFORMATION = .init(.{
         .Flags = .{ .REPLACE_IF_EXISTS = false },
