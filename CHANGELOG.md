@@ -9,6 +9,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - On Windows a call that opens, makes, renames or links by name fits a small stack. In a Debug build it took 1.7 MiB and more, and ended a task with less, as a task of an evented runtime can have, with a stack overflow; in a release build 640 KiB. A relative name and a drive's absolute one are now converted in one buffer. The README's Platforms says what stack a call needs.
+- On Windows `symLink` and `symLinkOrRefuse` answer `error.NameTooLong` for a target longer than the system takes.
+- On Windows `lockHolder` answers that a lock is held, and names no process, where the holder file's path is longer than the system takes.
 
 ## [0.11.0] - 2026-12-29
 

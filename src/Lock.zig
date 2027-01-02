@@ -313,6 +313,8 @@ fn unmark(l: *Lock, io: Io) void {
     // cancelation point.
     const protection = io.swapCancelProtection(.blocked);
     defer _ = io.swapCancelProtection(protection);
+    // Longer than the lock's own path, which the system took.
+    sys.stdTakes(place.path) catch return staged.leave(error.NameTooLong);
     place.dir.get().deleteFile(io, place.path) catch |err| staged.leave(sys.leftover(err));
 }
 
@@ -342,6 +344,8 @@ pub fn heldBy(io: Io, dir: Io.Dir, path: []const u8) HeldByError!?Held {
     const pid_name = std.mem.print(&pid_buffer, "{s}~pid.lock", .{path}) catch return error.NameTooLong;
     // One byte past git's longest, so a longer file is seen as one and names none.
     var contents: [pid.max_len + 1]u8 = undefined;
+    // Longer than the lock's own path, which the system took: past what it takes there is no such file.
+    sys.stdTakes(pid_name) catch return .{ .pid = null };
     const text = dir.readFile(io, pid_name, &contents) catch |err| switch (err) {
         error.Canceled => return error.Canceled,
         // Missing or unreadable: the lock is held all the same.

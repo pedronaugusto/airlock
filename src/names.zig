@@ -653,6 +653,8 @@ fn linkKind(io: Io, dir: Io.Dir, target: []const u8, options: SymLinkOptions) Io
         .file => .file,
         .directory => .directory,
         .detect => {
+            // A target past the longest path leads to nothing, and std's `Io` does not take it: the link itself refuses it.
+            sys.stdTakes(target) catch return .file;
             const stat = dir.statFile(io, target, .{}) catch |err| return switch (err) {
                 error.Canceled => error.Canceled,
                 // Missing, unreadable or not a path: a file link, as a

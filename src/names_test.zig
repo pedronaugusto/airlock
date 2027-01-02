@@ -1077,6 +1077,17 @@ test "symLink leaves nothing behind when the rename fails" {
     try testing.expectEqual(@as(usize, 0), (try s.entries(".")).count);
 }
 
+test "a link's target past the longest path of any system is NameTooLong, whatever its kind, and leaves nothing" {
+    var s: harness.Scratch = .init();
+    defer s.cleanup();
+    const long: [(32 << 10) + 1]u8 = @splat('n');
+    for (std.enums.values(@FieldType(airlock.SymLinkOptions, "target_kind"))) |kind| {
+        try testing.expectError(error.NameTooLong, airlock.symLink(testing.io, s.dir(), &long, "current", .{ .target_kind = kind }));
+        try testing.expectError(error.NameTooLong, airlock.symLinkOrRefuse(testing.io, s.dir(), &long, "current", .{ .target_kind = kind }));
+    }
+    try testing.expectEqual(0, (try s.entries("")).count);
+}
+
 test "on Windows a link that cannot be made leaves nothing behind, a file link or a directory link" {
     if (!is_windows) return error.SkipZigTest;
     var s: harness.Scratch = .init();

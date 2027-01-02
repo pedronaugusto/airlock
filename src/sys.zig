@@ -2218,8 +2218,10 @@ pub fn ntName(space: *Io.Threaded.WindowsPathSpace, root: windows.HANDLE, name: 
 
 /// `ntName` by std's conversion, which takes every form. Its copies of the
 /// buffer are 1.3 MiB of stack in a Debug build, so it has a frame of its own
-/// that only the names it is for pay.
+/// that only the names it is for pay. A name longer than any path is refused
+/// first, as std asks of its caller.
 pub noinline fn ntNameByStd(space: *Io.Threaded.WindowsPathSpace, root: windows.HANDLE, name: []const u8) Io.Dir.PathNameError!void {
+    try stdTakes(name);
     space.* = Io.Threaded.sliceToPrefixedFileW(root, name, .{}) catch |err| return switch (err) {
         error.NameTooLong => error.NameTooLong,
         else => error.BadPathName,

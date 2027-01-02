@@ -5,6 +5,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const shakedown = @import("shakedown");
+const airlock = @import("airlock.zig");
 const sys = @import("sys.zig");
 const names = @import("names.zig");
 const Io = std.Io;
@@ -62,6 +63,73 @@ test "on Windows a name is converted to NT's form as std converts it" {
             };
         }
     }
+}
+
+test "on Windows a name of any form is converted up to the longest path in UTF-16 units, and one unit more is NameTooLong" {
+    if (!is_windows) return error.SkipZigTest;
+    const io = std.testing.io;
+    const gpa = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = tmp.dir.handle;
+    const ours = try gpa.create(Io.Threaded.WindowsPathSpace);
+    defer gpa.destroy(ours);
+    // Four bytes a unit are more than any character takes.
+    const buffer = try gpa.alloc(u8, 4 * (windows.PATH_MAX_WIDE + 1));
+    defer gpa.free(buffer);
+    for ([_][]const u8{ "", "..\\", "C:\\", "C:", "\\", "\\\\server\\share\\", "\\\\.\\", "\\\\?\\", "//?/", "\\??\\" }) |start| {
+        // One byte a unit, two, and four for two units.
+        for ([_][]const u8{ "n", "\u{e9}", "\u{1f600}" }) |piece| {
+            errdefer std.debug.print("from \"{s}\", of \"{s}\"\n", .{ start, piece });
+            // What std puts before a name takes the last few units from it.
+            for (windows.PATH_MAX_WIDE - 8..windows.PATH_MAX_WIDE + 1) |units| {
+                errdefer std.debug.print("{d} units\n", .{units});
+                try expectStdName(root, nameOf(buffer, start, piece, units));
+            }
+            const past = nameOf(buffer, start, piece, windows.PATH_MAX_WIDE + 1);
+            try std.testing.expectError(error.NameTooLong, sys.ntName(ours, root, past));
+            try std.testing.expectError(error.NameTooLong, sys.ntNameByStd(ours, root, past));
+            try std.testing.expectError(error.NameTooLong, sys.openFile(io, root, past, .sync));
+        }
+    }
+    // What nothing is put before is converted whole at the longest.
+    for ([_][]const u8{ "", "\\\\?\\", "\\??\\" }) |start| {
+        try sys.ntName(ours, root, nameOf(buffer, start, "\u{e9}", windows.PATH_MAX_WIDE));
+        try std.testing.expectEqual(windows.PATH_MAX_WIDE, ours.len);
+    }
+}
+
+test "on Windows a lock asked for by a path near the longest is held, and its holder is read where the holder's path fits" {
+    if (!is_windows) return error.SkipZigTest;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var lock = try airlock.lock(io, tmp.dir, "xx", .{ .holder = .pid_file });
+    defer lock.release(io);
+    // `a\..` comes to nothing: the path is long, and the name it comes to is not.
+    const long: [6552][5]u8 = @splat("a\\..\\".*);
+    const bytes = std.mem.sliceAsBytes(&long);
+    const path = try std.mem.concat(std.testing.allocator, u8, &.{ bytes, "xx" });
+    defer std.testing.allocator.free(path);
+    try std.testing.expectEqual(windows.PATH_MAX_WIDE, path.len + ".lock".len);
+    try std.testing.expectEqual(null, (try airlock.lockHolder(io, tmp.dir, path)).?.pid);
+    try std.testing.expectEqual(sys.processId(), (try airlock.lockHolder(io, tmp.dir, path[5..])).?.pid);
+}
+
+/// A name of `units` UTF-16 units in `buffer`: `start`, `n` where one unit is over, and `piece` again and again.
+fn nameOf(buffer: []u8, start: []const u8, piece: []const u8, units: usize) []const u8 {
+    const each: usize = if (piece.len == 4) 2 else 1;
+    @memcpy(buffer[0..start.len], start);
+    var len = start.len;
+    if ((units - start.len) % each != 0) {
+        buffer[len] = 'n';
+        len += 1;
+    }
+    for (0..(units - start.len) / each) |_| {
+        @memcpy(buffer[len..][0..piece.len], piece);
+        len += piece.len;
+    }
+    return buffer[0..len];
 }
 
 test "on Windows a file and a directory are opened and a file renamed by name, relative or absolute, in 256 KiB of stack" {
